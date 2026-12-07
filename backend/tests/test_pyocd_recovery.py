@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import pytest
 from pylink.errors import JLinkException
 from pyocd.core.exceptions import TransferFaultError, TransferTimeoutError
-from pyocd.coresight.dap import DebugPort
+from pyocd.coresight.dap import CDBGPWRUPACK, CSYSPWRUPACK, DPIDR, DebugPort
 from pyocd.probe.debug_probe import DebugProbe
 from pyocd.probe.jlink_probe import JLinkProbe
 
@@ -186,6 +186,35 @@ def assert_probe_unlocked(probe):
         return acquired
     with ThreadPoolExecutor(max_workers=1) as executor:
         assert executor.submit(acquire_and_release).result(timeout=1)
+
+
+@pytest.mark.parametrize("dp_accessible", [False, True])
+def test_jlink_resynchronises_only_when_the_debug_port_is_unavailable(dp_accessible):
+    target, probe = make_target(read_fails=False, recovery_fails=False)
+    target.dp.dpidr = DPIDR(0x0BC11477, 0, 1, 0, 0)
+    link = probe._link
+    synced = dp_accessible
+
+    def configure():
+        nonlocal synced
+        synced = True
+
+    def read_dp(register, ap):
+        assert not ap
+        if not synced:
+            raise JLinkException("Unspecified error.")
+        return target.dp.dpidr.idr if register == 0 else CDBGPWRUPACK | CSYSPWRUPACK
+
+    link.coresight_configure = Mock(side_effect=configure)
+    link.coresight_read = read_dp
+    backend = PyOcdMemoryBackend()
+    backend.target, backend.session = target, SimpleNamespace(probe=probe)
+    guard_dap_error_recovery(target)
+
+    assert backend.recover_swd_transfer(TransferFaultError()) is not dp_accessible
+    assert link.coresight_configure.call_count == int(not dp_accessible)
+    assert target.dp.read_reg(0) == target.dp.dpidr.idr
+    assert_probe_unlocked(probe)
 
 
 @pytest.mark.parametrize("operation", ["ap_read", "ap_read_multiple", "ap_write",

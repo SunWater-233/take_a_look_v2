@@ -106,6 +106,68 @@ def guard_dap_error_recovery(target: Any) -> None:
     dp._tal_recovery_guarded = True
 
 
+def recover_swd_link(target: Any) -> bool:
+    """Re-synchronise a failed SW-DP without reopening the target session."""
+    from pylink.errors import JLinkException
+    from pyocd.core.exceptions import ProbeError, TransferError
+    from pyocd.coresight.ap import MEM_AP
+    from pyocd.coresight.dap import (
+        ADIVersion, CDBGPWRUPACK, CDBGPWRUPREQ, CSYSPWRUPACK, CSYSPWRUPREQ,
+        DP_CTRL_STAT, DP_IDR, MASKLANE, TRNNORMAL, DebugPort,
+    )
+    from pyocd.probe.cmsis_dap_probe import CMSISDAPProbe
+    from pyocd.probe.debug_probe import DebugProbe
+    from pyocd.probe.jlink_probe import JLinkProbe
+    from pyocd.utility.timeout import Timeout
+
+    dp = getattr(target, "dp", None)
+    if not isinstance(dp, DebugPort) or not dp.dpidr.idr or dp.adi_version != ADIVersion.ADIv5:
+        return False
+    probe = dp.probe
+    if not isinstance(probe, (CMSISDAPProbe, JLinkProbe)) or probe.wire_protocol != DebugProbe.Protocol.SWD:
+        return False
+    if isinstance(probe, JLinkProbe) and probe._link.target_connected():
+        return False  # Native J-Link sessions manage their own target state.
+
+    power_ack = CDBGPWRUPACK | CSYSPWRUPACK
+    dp.lock()
+    try:
+        try:
+            # A CMSIS-DAP ABORT can be deferred. Only a completed readback
+            # tells us that the DP is accessible after clearing a fault.
+            probe.flush()
+            dp.clear_sticky_err()
+            if dp.read_reg(DP_CTRL_STAT) & power_ack == power_ack:
+                return False
+        except TransferError:
+            pass
+
+        dp._invalidate_cache()
+        for ap in dp.aps.values():
+            if isinstance(ap, MEM_AP):
+                ap._invalidate_cache()
+
+        if isinstance(probe, CMSISDAPProbe):
+            dp._swd_reset()
+        else:
+            try:
+                probe._link.coresight_configure()
+            except JLinkException as error:
+                raise ProbeError(str(error)) from error
+        if probe.read_dp(DP_IDR) != dp.dpidr.idr:
+            raise ProbeError("SWD 重同步后读到的调试端口 ID 已变化。")
+
+        dp.clear_sticky_err()
+        dp.write_reg(DP_CTRL_STAT, CDBGPWRUPREQ | CSYSPWRUPREQ | MASKLANE | TRNNORMAL)
+        with Timeout(0.1, 0.005) as timeout:
+            while timeout.check():
+                if dp.read_reg(DP_CTRL_STAT) & power_ack == power_ack:
+                    return True
+        raise ProbeError("SWD 重同步后调试端口未确认上电。")
+    finally:
+        dp.unlock()
+
+
 def _guard_dp_select_locking(dp: Any) -> None:
     from pyocd.core.exceptions import ProbeError
     from pyocd.coresight.dap import (

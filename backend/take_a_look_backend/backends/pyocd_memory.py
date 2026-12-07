@@ -12,7 +12,7 @@ from typing import Any
 from take_a_look_backend.models import SampleFrame, SymbolInfo
 from take_a_look_backend.protocol import ProtocolError
 from take_a_look_backend.backends.pyocd_compat import (
-    close_pyocd_session, guard_dap_error_recovery, normalise_pack_svd,
+    close_pyocd_session, guard_dap_error_recovery, normalise_pack_svd, recover_swd_link,
 )
 from take_a_look_backend.backends.probe_presence import ProbePresence, ProbePresenceMonitor
 from take_a_look_backend.backends.local_firmware import firmware_segments as _firmware_segments
@@ -51,6 +51,7 @@ class PyOcdMemoryBackend(TypedMemoryBackend):
         self.last_flash_stats: dict[str, int | float | str] | None = None
         self._config: PyOcdConnectionConfig | None = None
         self._burst_sequence = 0
+        self._next_swd_recovery_at = 0.0
 
     @property
     def is_connected(self) -> bool:
@@ -145,6 +146,7 @@ class PyOcdMemoryBackend(TypedMemoryBackend):
         self._presence.reset()
         self._clear_read_plans()
         self._burst_sequence = 0
+        self._next_swd_recovery_at = 0.0
         try:
             if session is not None:
                 close_pyocd_session(session, probe_lost=probe_lost)
@@ -159,6 +161,27 @@ class PyOcdMemoryBackend(TypedMemoryBackend):
             return
         if self._presence.check(self.probe, error=error, force=force) is ProbePresence.MISSING:
             raise ProbeDisconnected("本地调试探针已拔出或连接已中断。") from (error or self._presence.last_error)
+
+    def recover_swd_transfer(self, error: Exception) -> bool:
+        from pyocd.core.exceptions import TransferError
+        from pyocd.probe.pydapaccess.dap_access_api import DAPAccessIntf
+
+        now = perf_counter()
+        if not self.is_connected or now < self._next_swd_recovery_at:
+            return False
+        cause = error
+        seen = set()
+        while cause is not None and id(cause) not in seen:
+            if isinstance(cause, (TransferError, DAPAccessIntf.TransferError)):
+                self._next_swd_recovery_at = now + 1.0
+                try:
+                    return recover_swd_link(self.target)
+                except Exception as recovery_error:
+                    error.add_note(f"SWD 重同步失败：{recovery_error}")
+                    return False
+            seen.add(id(cause))
+            cause = cause.__cause__ or cause.__context__
+        return False
 
     def _prepare_target(self, config: PyOcdConnectionConfig) -> None:
         from pyocd.target import TARGET, normalise_target_type_name
@@ -335,6 +358,10 @@ class PyOcdMemoryBackend(TypedMemoryBackend):
                 completed.append((start, acquisition_time(), data))
                 pending.popleft()
         except (Error, DAPAccessIntf.Error) as error:
+            # A failed packet may have stopped before applying its cached DP
+            # SELECT or MEM-AP CSW writes. The next burst must send them again.
+            ap.dp._invalidate_cache()
+            ap._invalidate_cache()
             raise _memory_read_error(block.address, block.size, error) from error
         finally:
             # Every callback owns a DP SELECT lock. Finish outstanding replies

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import pytest
 from pyocd.core.memory_map import MemoryMap, RamRegion
 from pyocd.coresight.ap import APv1Address, MEM_AP
-from pyocd.coresight.dap import DebugPort
+from pyocd.coresight.dap import CDBGPWRUPACK, CSYSPWRUPACK, DPIDR, DebugPort
 from pyocd.probe.cmsis_dap_probe import CMSISDAPProbe
 from pyocd.probe.debug_probe import DebugProbe
 from pyocd.probe.pydapaccess.dap_access_cmsis_dap import DAPAccessCMSISDAP
@@ -25,6 +25,7 @@ from take_a_look_backend.services import sampling
 class DapInterface:
     vendor_name = product_name = "fixture"
     vid = pid = 0
+    dpidr = 0x0BC11477
 
     def __init__(self, is_bulk):
         self.is_bulk = is_bulk
@@ -34,6 +35,9 @@ class DapInterface:
         self.frame = 0
         self.max_pending = 0
         self.packet_count = 4
+        self.desynchronised = False
+        self.swj_sequences = []
+        self.csw_writes = 0
 
     def get_serial_number(self):
         return "fixture"
@@ -43,9 +47,22 @@ class DapInterface:
 
     def write(self, packet):
         self.requests.append(bytes(packet))
-        if packet[0] == 6:  # Deferred DP ABORT after a transfer failure.
-            assert packet[4] == 0
-            self.responses.append(bytes((6, packet[2], packet[3], 1)))
+        if packet[0] == 0x12:  # DAP_SWJ_Sequence
+            self.swj_sequences.append(packet[1])
+            if packet[1] >= 50:
+                self.desynchronised = False
+            self.responses.append(bytes((0x12, 0)))
+            return
+        if self.desynchronised:
+            self.responses.append(bytes((6, 0, 0, 7) if packet[0] == 6 else (5, 0, 7)))
+            return
+        if packet[0] == 6:
+            operation = packet[4]
+            assert operation in (0, 2)  # DP ABORT write or DPIDR read.
+            response = bytes((6, packet[2], packet[3], 1))
+            if operation == 2:
+                response += struct.pack("<I", self.dpidr)
+            self.responses.append(response)
             return
         assert packet[0] == 5  # DAP_Transfer
         count = packet[2]
@@ -58,12 +75,16 @@ class DapInterface:
         for _ in range(count):
             operation = packet[offset]
             offset += 1
+            if operation == 0x01:  # AP CSW write
+                self.csw_writes += 1
             if operation == 0x05:  # AP TAR write
                 address = struct.unpack_from("<I", bytes(packet), offset)[0]
                 assert address == 0x20000074
                 self.frame += 1
             if operation == 0x0F:  # AP DRW read
                 response.extend(struct.pack("<I", self.frame))
+            elif operation == 0x06:  # DP CTRL/STAT read
+                response.extend(struct.pack("<I", CDBGPWRUPACK | CSYSPWRUPACK))
             else:
                 offset += 4  # SELECT, CSW, TAR, or ABORT write.
         self.responses.append(response)
@@ -126,6 +147,23 @@ def test_failed_batch_releases_probe_lock_and_can_retry():
         backend.read_sample_burst(symbols, 5000, lambda: 0.0)
     assert caught.value.code == "memory_read_failed"
     assert "0x20000074" in str(caught.value)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        retry = worker.submit(backend.read_sample_burst, symbols, 5000, lambda: 1.0)
+        assert len(retry.result(timeout=1)) == 5
+    assert interface.csw_writes == 1  # The rejected packet never applied its CSW write.
+
+
+def test_cmsis_dap_resynchronises_after_a_deferred_abort_fails():
+    backend, symbols, interface = setup_memory()
+    backend.target.dp.dpidr = DPIDR(interface.dpidr, 0, 1, 0, 0)
+    interface.desynchronised = True
+    with pytest.raises(ProtocolError) as caught:
+        backend.read_sample_burst(symbols, 5000, lambda: 0.0, overclock=True)
+
+    assert backend.recover_swd_transfer(caught.value)
+    assert interface.swj_sequences == [51, 8]
+    assert not backend.recover_swd_transfer(caught.value)
+    assert not interface.responses
     with ThreadPoolExecutor(max_workers=1) as worker:
         retry = worker.submit(backend.read_sample_burst, symbols, 5000, lambda: 1.0)
         assert len(retry.result(timeout=1)) == 5

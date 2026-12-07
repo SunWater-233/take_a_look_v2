@@ -647,6 +647,9 @@ class BackendService(SamplingServiceMixin, FreeRtosServiceMixin, FirmwareService
             # A failed check must not escape the sampler's error handler.
             return False
         else:
+            recover = getattr(self._memory, "recover_swd_transfer", None)
+            if callable(recover) and recover(error):
+                self._emit(EventName.LOG, {"level": "info", "message": "SWD 调试链路已重新同步。"})
             return False
 
         cleanup_errors = self._cleanup_connection_locked(_DisconnectReason.LOST)
@@ -863,6 +866,8 @@ class BackendService(SamplingServiceMixin, FreeRtosServiceMixin, FirmwareService
                 watch.value = self._memory.write_symbol(watch.symbol, value_text)
                 watch.updated_at_ms = time.time_ns() // 1_000_000
             except Exception as error:
+                if self._connection_kind == "local":
+                    self._handle_local_probe_failure_locked(error)
                 raise ProtocolError("write_failed", "Unable to write and verify the variable.", str(error)) from error
             state = {"watches": [self._watch_json(item) for item in self._watches.values()]}
         self._emit(EventName.LOG, {"level": "info", "message": f"已写入 {watch.symbol.name} 并完成回读验证。"})
@@ -903,6 +908,8 @@ class BackendService(SamplingServiceMixin, FreeRtosServiceMixin, FirmwareService
                 payload = {"values": [self._watch_value_json(watch) for watch in watches]}
             except Exception as error:
                 # No retry: a failed batch can have already changed the target.
+                if self._connection_kind == "local":
+                    self._handle_local_probe_failure_locked(error)
                 raise ProtocolError("write_failed", "Unable to write and verify the variables.", str(error)) from error
         self._emit(EventName.WATCH_VALUES, payload)
         self._emit(EventName.LOG, {"level": "info", "message": f"已写入 {len(watches)} 个变量并完成回读验证。"})

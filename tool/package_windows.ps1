@@ -288,10 +288,9 @@ try {
   $buildStamp = Join-Path $workDirectory 'application-version.txt'
   if (-not $SkipBuild) {
     $backendPython = Join-Path $projectDirectory 'backend\.venv\Scripts\python.exe'
-    if (-not (Test-Path -LiteralPath $backendPython)) {
-      Invoke-Checked 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-        (Join-Path $PSScriptRoot 'setup_backend.ps1'), '-Python', $Python)
-    }
+    $setupPython = if (Test-Path -LiteralPath $backendPython) { $backendPython } else { $Python }
+    Invoke-Checked 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      (Join-Path $PSScriptRoot 'setup_backend.ps1'), '-Python', $setupPython)
     # CMake/.dart_tool caches must be reset together with generated Flutter files.
     if (Test-Path -LiteralPath $buildStamp) { Remove-Item -LiteralPath $buildStamp }
     Save-WorkRecordings $sourceDirectory
@@ -322,6 +321,8 @@ try {
     try {
       Invoke-Checked $flutterCommand @('pub', 'get')
       Invoke-Checked $flutterCommand @('build', 'windows', "--$Mode", '--no-pub')
+      Invoke-Checked $backendPython @((Join-Path $PSScriptRoot 'backend_env.py'), '--check',
+        '--manifest', (Join-Path $builtBundle 'PYTHON-PACKAGES.txt'))
       Invoke-Checked $dartCommand @('compile', 'exe', 'tool/update_helper.dart', '-o', (Join-Path $builtBundle 'take_a_look_updater.exe'))
       Invoke-Checked (Join-Path $builtBundle 'take_a_look_updater.exe') @('--self-test')
     } finally { Pop-Location }

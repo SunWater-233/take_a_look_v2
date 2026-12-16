@@ -309,6 +309,8 @@ def test_ember_private_rtt_and_real_gdb_run_together(tmp_path):
                 assert service._normal_rtt.symbols
                 service.handle(RpcMethod.SET_WATCHES, {'watches': [
                     {'key': item.key, 'readMode': 'capture'} for item in service._normal_rtt.symbols]})
+                # Resuming the core does not unpause the acquisition clock.
+                service.handle(RpcMethod.SET_SAMPLING_PAUSED, {"paused": False})
                 phone.data += struct.pack('<If', 2000, 2.5)
                 deadline = time.monotonic() + 3
                 while not any(event == EventName.SAMPLES for event, _ in events) and time.monotonic() < deadline:

@@ -82,9 +82,8 @@ cd "$source_root"
 # Keep Flutter's embedded version and the archive manifest in sync. Only this
 # temporary source copy is changed, before pub get and the application build.
 sed -i "s/^version:.*/version: $version/" pubspec.yaml
-"$python" -m venv backend/.venv
+"$python" tool/backend_env.py --manifest "$work_root/PYTHON-PACKAGES.txt"
 backend_python="$source_root/backend/.venv/bin/python"
-"$backend_python" -m pip install --disable-pip-version-check -e './backend[dev]'
 # Flutter pins several SDK dependencies. Resolve only inside this isolated copy
 # and ship the resulting lockfile; do not rewrite the Windows checkout's lock.
 "$flutter" pub get
@@ -124,7 +123,7 @@ printf 'Take A Look V2 portable package\n' > "$package_root/.take-a-look-package
 SOURCE_REVISION="$source_revision" \
   "$backend_python" tool/linux_package_manifest.py "$package_root" "$version" "$flutter" "$mode"
 "$package_root/take-a-look" --doctor
-"$backend_python" -m pip freeze --exclude-editable > "$package_root/PYTHON-PACKAGES.txt"
+cp "$work_root/PYTHON-PACKAGES.txt" "$package_root/"
 cp pubspec.lock "$package_root/FLUTTER-PACKAGES.lock"
 "$dart" run tool/write_update_manifest.dart "$package_root" linux-archive "$version" "$flutter_arch"
 archive="$output_dir/$package_name.tar.gz"

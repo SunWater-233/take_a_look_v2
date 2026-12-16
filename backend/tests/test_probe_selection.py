@@ -2,6 +2,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from pylink import JLink
+from pylink.enums import JLinkInterfaces
+from pylink.errors import JLinkException
 from pyocd.probe.cmsis_dap_probe import CMSISDAPProbe
 from pyocd.probe.debug_probe import DebugProbe
 from pyocd.probe.jlink_probe import JLinkProbe
@@ -94,6 +97,49 @@ def test_automatic_probe_choice_preserves_enumeration_order(connection):
     backend.connect(PyOcdConnectionConfig(None, 4_000_000))
 
     assert create_session.call_args.args[0] is first
+
+
+@pytest.mark.parametrize("version,non_interactive,first", [
+    (101200, True, "open"),   # 10.12
+    (100001, True, "open"),   # 10.00a
+    (101200, False, "open"),
+    (91400, True, "open"),
+    (91300, True, "dialog"),
+])
+def test_jlink_sdk_open_and_coresight(connection, version, non_interactive, first):
+    # Exercise the real pyOCD probe and PyLink version decorators without USB.
+    backend, enumerate_probes, create_session = connection
+    probe = named_probe(JLinkProbe, "Segger J-Link")
+    enumerate_probes.return_value = [probe]
+    probe._serial_number_int = int(probe.unique_id)
+    link = probe._link = JLink.__new__(JLink)
+    link._initialized = False
+    events = []
+    link._dll = Mock()
+    link._dll.JLINKARM_GetDLLVersion.return_value = version
+    link._dll.JLINKARM_CORESIGHT_Configure.return_value = 0
+    link._dll.JLINKARM_TIF_Select.return_value = 0
+    open_link = link.open = Mock(side_effect=lambda serial: events.append("open"))
+    link.opened = lambda: "open" in events
+    link.connected = link.opened
+    link.exec_command = Mock(side_effect=lambda command: events.append("dialog"))
+    link.supported_tifs = lambda: 1 << JLinkInterfaces.SWD
+    session = probe.session = create_session.return_value
+    session.probe = probe
+    session.options = {"jlink.non_interactive": non_interactive}
+    session.open.side_effect = lambda: (probe.open(), probe.connect())
+
+    backend.connect(PyOcdConnectionConfig(None, 4_000_000))
+
+    assert events[0] == first
+    assert ("dialog" in events) == non_interactive
+    assert link.coresight_configure.__func__ is JLink.coresight_configure
+    open_link.assert_called_once_with(probe._serial_number_int)
+    link._dll.JLINKARM_CORESIGHT_Configure.assert_called_once()
+    assert link._coresight_configured
+    link.opened = lambda: False
+    with pytest.raises(JLinkException, match="not open"):
+        link.coresight_configure()
 
 
 def test_custom_probe_filter_keeps_case_insensitive_description_matching(connection):

@@ -40,20 +40,18 @@ PowerShell 执行策略阻止脚本时，也可以使用 CMD 入口。
 - Windows x64、Git 和项目的 Git 工作区。
 - 满足 `pubspec.yaml` 要求的 Flutter SDK；`flutter doctor -v` 中 Windows 工具链正常。
 - Visual Studio 的 **使用 C++ 的桌面开发**工作负载，含 Windows SDK、MSVC 和 C++ 运行库。
-- Python 3.11+。已有 `backend/.venv` 时复用；缺少时自动执行后端环境安装脚本。
+- Python 3.11+。完整构建会创建或同步 `backend/.venv`，并运行后端测试。
 - .NET SDK 8 或更新版本，用于下载并运行 WiX。
 - 首次下载 Flutter/Python/NuGet 依赖时需要网络。
 
-使用 uv 创建后端虚拟环境后，还需要安装项目依赖。建议同时安装 `dev`，准备好打包工具和测试环境。
-在项目根目录运行：
+只更新开发环境时，在项目根目录运行以下命令。
 
 ```powershell
-uv venv --python 3.12 backend/.venv  # 仅在尚未创建环境时执行
-uv pip install --python .\backend\.venv\Scripts\python.exe -e "./backend[dev]"
+python tool/backend_env.py
+backend\.venv\Scripts\python.exe tool/backend_env.py --check
 ```
 
-已有环境在 `pyproject.toml` 更新后也需要重新执行安装命令。
-构建脚本会在准备芯片包前检查解释器和 PyInstaller。
+依赖版本和更新流程见[桌面构建说明](build.md)。单独打包后端时会在准备芯片包前检查环境与锁文件是否一致。
 
 脚本将 WiX Toolset **5.0.2** 和同版本 UI 扩展固定在 `build/tools/wix-5.0.2/`，
 不会向全局安装 WiX 或修改系统 PATH。这个固定版本用于保持安装器配置和生成行为一致；

@@ -5,9 +5,7 @@ project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 backend_root="$project_root/backend"
 python_command="${PYTHON:-python3}"
 
-"$python_command" -m venv "$backend_root/.venv"
-"$backend_root/.venv/bin/python" -m pip install --upgrade pip
-"$backend_root/.venv/bin/python" -m pip install -e "$backend_root[dev]"
+"$python_command" "$project_root/tool/backend_env.py"
 "$backend_root/.venv/bin/python" -m pytest -q "$backend_root"
 
 echo "Backend environment ready: $backend_root/.venv/bin/python"

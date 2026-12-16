@@ -242,13 +242,13 @@ Pause/continue are explicit; no fallback halts/resets the core on a failed read.
 Development setup:
 
 ```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\python -m pip install -e . pytest
-.\.venv\Scripts\pytest -q
+python tool/backend_env.py
+.\backend\.venv\Scripts\python.exe -m pytest -q backend
 ```
 
-Start it manually with `python -m take_a_look_backend.stdio`. Diagnostic output
+Run from the repository root. On Linux and macOS use `backend/.venv/bin/python`.
+The three platforms use [one locked environment](../docs/build.md).
+Start it manually with the environment's `python -m take_a_look_backend.stdio`. Diagnostic output
 is written only to stderr, so stdout remains a valid protocol stream.
 
 Burst memory reads preserve every returned value but do not have measured

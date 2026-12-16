@@ -1,4 +1,4 @@
-"""Private driver access and session-local workarounds for pyOCD 0.46."""
+"""Private driver access and session-local workarounds for pyOCD 0.47."""
 from __future__ import annotations
 
 import io
@@ -41,6 +41,31 @@ def jlink_probe_connected(probe: Any) -> bool | None:
     return bool(connected()) if callable(connected) else None
 
 
+def fix_jlink_open_order(probe: Any, session: Any) -> None:
+    """pyOCD 0.47 compares SDK versions to "9.14" as text, misordering 10.x."""
+    from pylink import JLink
+    from pyocd.probe.jlink_probe import JLinkProbe
+
+    if not isinstance(probe, JLinkProbe):
+        return
+    link = getattr(probe, "_link", None)
+    if not isinstance(link, JLink) or int(link.version.split(".", 1)[0]) < 10:
+        return
+    if not session.options.get("jlink.non_interactive"):
+        return
+
+    # Suppress dialogs only after open succeeds. PyLink 2.1.2 handles SDK checks.
+    session.options["jlink.non_interactive"] = False
+    original_open = link.open
+
+    @wraps(original_open)
+    def open_non_interactive(*args: Any, **kwargs: Any) -> None:
+        original_open(*args, **kwargs)
+        link.disable_dialog_boxes()
+
+    link.open = open_non_interactive
+
+
 def close_pyocd_session(session: Any, *, probe_lost: bool) -> None:
     if probe_lost:
         # Session.close() uninits the board and can resume the target. Mark the
@@ -74,7 +99,7 @@ def normalise_pack_svd(target: Any) -> None:
 
 
 def guard_dap_error_recovery(target: Any) -> None:
-    """Keep pyOCD 0.46 error paths bounded and their SELECT locks balanced."""
+    """Keep pyOCD error paths bounded and their SELECT locks balanced."""
     from pyocd.core.exceptions import Error
     from pyocd.coresight.dap import DebugPort
 

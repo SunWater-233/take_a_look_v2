@@ -15,7 +15,7 @@ import time
 
 from aioquic.asyncio import QuicConnectionProtocol, connect
 from aioquic.quic.configuration import QuicConfiguration
-from aioquic.quic.events import ConnectionTerminated, DatagramFrameReceived, StreamDataReceived, StreamReset
+from aioquic.quic.events import ConnectionTerminated, DatagramFrameReceived
 
 HEADER = struct.Struct("<4sB3xI")
 CHUNK = struct.Struct("<8Q")
@@ -60,7 +60,6 @@ class _Protocol(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.subscriptions: dict[int, Subscription] = {}
-        self.finished_streams: set[int] = set()
         self.terminated = False
 
     def connection_made(self, transport):
@@ -69,31 +68,8 @@ class _Protocol(QuicConnectionProtocol):
         connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2 * 1024 * 1024)
         connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 2 * 1024 * 1024)
 
-    def release_reader(self, stream_id):
-        self._stream_readers.pop(stream_id, None)
-        self.finished_streams.discard(stream_id)
-
     def quic_event_received(self, event):
-        if isinstance(event, StreamDataReceived):
-            # All Ember streams are client-initiated. Completed/cancelled RPCs
-            # must not recreate readers when a late FIN or retransmission arrives.
-            reader = self._stream_readers.get(event.stream_id)
-            if reader is None or self.terminated:
-                return
-            if event.data:
-                if event.stream_id in self.finished_streams:
-                    reader.set_exception(ConnectionError("QUIC data arrived after stream completion"))
-                    return
-                reader.feed_data(event.data)
-            if event.end_stream:
-                self.finished_streams.add(event.stream_id)
-                reader.feed_eof()
-            return
-        if isinstance(event, StreamReset):
-            reader = self._stream_readers.get(event.stream_id)
-            if reader is not None:
-                reader.set_exception(ConnectionError("QUIC stream was reset"))
-            return
+        # aioquic owns stream readers, including FIN, reset and late events.
         if isinstance(event, ConnectionTerminated):
             self.terminated = True
         super().quic_event_received(event)
@@ -186,7 +162,7 @@ class Subscription:
         except Exception as error:
             self.fail(error)
             with suppress(ValueError):
-                self.owner._protocol._quic.stop_stream(self.stream_id, 1)
+                self.owner._protocol.quic_connection.stop_stream(self.stream_id, 1)
             self.owner._protocol.transmit()
 
     def read(self) -> bytes:
@@ -351,8 +327,7 @@ class QuicClient:
             raise ConnectionError("QUIC 响应中断或超时，未重发操作。") from error
         finally:
             with suppress(ValueError):
-                self._protocol._quic.stop_stream(stream_id, 0)
-            self._protocol.release_reader(stream_id)
+                self._protocol.quic_connection.stop_stream(stream_id, 0)
             self._protocol.transmit()
 
     def call(self, method: str, params: dict) -> dict:
@@ -467,8 +442,7 @@ class QuicClient:
                 return json.loads(result)
             finally:
                 with suppress(ValueError):
-                    self._protocol._quic.stop_stream(writer.get_extra_info("stream_id"), 0)
-                self._protocol.release_reader(writer.get_extra_info("stream_id"))
+                    self._protocol.quic_connection.stop_stream(writer.get_extra_info("stream_id"), 0)
                 self._protocol.transmit()
         return self.submit(operation(), timeout=timeout)
 
@@ -485,8 +459,7 @@ class QuicClient:
         if self._protocol.subscriptions.pop(subscription.stream_id, None) is None:
             return
         with suppress(ValueError):
-            self._protocol._quic.stop_stream(subscription.stream_id, 0)
-        self._protocol.release_reader(subscription.stream_id)
+            self._protocol.quic_connection.stop_stream(subscription.stream_id, 0)
         self._protocol.transmit()
         if subscription._task is not None and subscription._task is not asyncio.current_task():
             subscription._task.cancel()

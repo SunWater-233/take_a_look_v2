@@ -92,7 +92,7 @@ def run() -> int:
         targets = responses[2]["result"]["targets"]
         prefixes = ("stm32f103", "stm32f407", "stm32h723")
         bundled_packs = [p for p in responses[2]["result"]["packs"] if p.get("bundled")]
-        if sys.frozen or bundled_packs:
+        if getattr(sys, "frozen", False) or bundled_packs:
             for prefix in prefixes:
                 if not any(t["packId"] and t["available"] and t["name"].startswith(prefix) for t in targets):
                     raise RuntimeError(f"Bundled chip support missing: {prefix}")

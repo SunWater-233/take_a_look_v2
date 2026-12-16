@@ -19,9 +19,11 @@ take_a_look_backend/backends/ember_v2.py
 take_a_look_backend/backends/gdb_mi.py
 take_a_look_backend/backends/gdb_rsp.py
 take_a_look_backend/backends/j_scope_rtt.py
+take_a_look_backend/backends/jlink_flash.py
 take_a_look_backend/backends/local_firmware.py
 take_a_look_backend/backends/probe_presence.py
 take_a_look_backend/backends/pyocd_compat.py
+take_a_look_backend/backends/pyocd_flash.py
 take_a_look_backend/backends/pyocd_memory.py
 take_a_look_backend/backends/remote_backend.py
 take_a_look_backend/backends/remote_firmware.py
@@ -51,11 +53,15 @@ take_a_look_backend/services/sample_pipeline.py
 take_a_look_backend/services/sampling.py
 take_a_look_backend/services/sampling_clock.py
 take_a_look_backend/services/source_project.py
+take_a_look_backend/services/source_stepping.py
 take_a_look_backend/services/source_tasks.py
+take_a_look_backend/services/symbol_hierarchy.py
 take_a_look_backend/services/symbols.py
 take_a_look_backend/services/target_catalog.py
+take_a_look_backend/services/watch_rebinding.py
 tests/test_acquisition_clock.py
 tests/test_bundled_packs.py
+tests/test_cmsis_dap_sampling.py
 tests/test_connection_cleanup.py
 tests/test_debug_info.py
 tests/test_debug_session.py
@@ -73,6 +79,7 @@ tests/test_gdb_remote.py
 tests/test_gdb_rsp.py
 tests/test_high_frequency_memory.py
 tests/test_j_scope_rtt.py
+tests/test_jlink_flash.py
 tests/test_numeric_history.py
 tests/test_online_packs.py
 tests/test_parent_lifetime.py
@@ -95,6 +102,7 @@ tests/test_service.py
 tests/test_source_definitions.py
 tests/test_source_tasks.py
 tests/test_stdio.py
+tests/test_symbol_load_cache.py
 tests/test_symbol_locations.py
 tests/test_symbol_matching.py
 tests/test_symbol_pointer_metadata.py
@@ -103,3 +111,4 @@ tests/test_target_backend_contract.py
 tests/test_target_catalog.py
 tests/test_typed_scalar_metadata.py
 tests/test_watch_modes.py
+tests/test_watch_rebinding.py

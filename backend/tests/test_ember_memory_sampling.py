@@ -117,7 +117,13 @@ def test_memory_stream_is_continuous_and_cancel_releases_reader(client):
     finally:
         stream.close()
     assert not owner._protocol.subscriptions
-    assert stream.stream_id not in owner._protocol._stream_readers
+    assert stream._task.done()
+    # aioquic releases the stream when the peer acknowledges STOP_SENDING
+    # with a reset or sends its final data.
+    deadline = time.monotonic() + 2
+    while stream.stream_id in owner._protocol._adapters and time.monotonic() < deadline:
+        time.sleep(.01)
+    assert stream.stream_id not in owner._protocol._adapters
 
 
 def test_burst_stream_returns_repeat_reads_per_tick(client):

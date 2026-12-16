@@ -145,7 +145,7 @@ class _PairProtocol(_Protocol):
 
     def connect(self, addr, transmit=True):
         super().connect(addr, transmit=transmit)
-        tls = self._quic.tls
+        tls = self.quic_connection.tls
         original = tls._setup_traffic_protection
 
         def setup(direction, epoch, label):

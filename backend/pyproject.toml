@@ -4,14 +4,16 @@ version = "0.1.0"
 description = "Local hardware backend for the Take A Look Flutter workstation"
 requires-python = ">=3.11"
 dependencies = [
-    "aioquic>=1.2,<2",
+    "aioquic>=1.9.3,<2",
+    "certifi>=2026.10.19",
     "intelhex>=2.3,<3",
-    "libusb-package>=1.0.26.3; platform_system == 'Windows'",
+    "libusb-package>=1.0.30.1,<2",
     "pyelftools>=0.32",
     "pygdbmi>=0.11,<0.12",
     "psutil>=5,<8",
-    "pyocd==0.46.0",
-    "zeroconf>=0.148,<1",
+    "pyocd==0.47.0",
+    "pylink-square>=2.1.2,<3",
+    "zeroconf>=0.154.1,<1",
     "pyinstaller>=6.0",
 ]
 
@@ -24,7 +26,7 @@ dev = [
 take-a-look-backend = "take_a_look_backend.stdio:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

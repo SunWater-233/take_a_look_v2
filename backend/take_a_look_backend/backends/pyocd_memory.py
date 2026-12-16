@@ -12,7 +12,8 @@ from typing import Any
 from take_a_look_backend.models import SampleFrame, SymbolInfo
 from take_a_look_backend.protocol import ProtocolError
 from take_a_look_backend.backends.pyocd_compat import (
-    close_pyocd_session, guard_dap_error_recovery, normalise_pack_svd, recover_swd_link,
+    close_pyocd_session, fix_jlink_open_order, guard_dap_error_recovery, normalise_pack_svd,
+    recover_swd_link,
 )
 from take_a_look_backend.backends.probe_presence import ProbePresence, ProbePresenceMonitor
 from take_a_look_backend.backends.local_firmware import firmware_segments as _firmware_segments
@@ -103,6 +104,7 @@ class PyOcdMemoryBackend(TypedMemoryBackend):
             self._prepare_target(config)
             session = Session(probe, auto_open=False, options=options)
             self.session = session
+            fix_jlink_open_order(probe, session)
             # Guard before open: discovery can encounter the same failed
             # recovery as running-target memory sampling.
             guard_dap_error_recovery(session.target)
@@ -266,7 +268,7 @@ class PyOcdMemoryBackend(TypedMemoryBackend):
         probe = self.probe
         if not isinstance(probe, CMSISDAPProbe) or probe.wire_protocol != DebugProbe.Protocol.SWD:
             return None
-        link = probe._link  # pyOCD 0.46 keeps the deferred packet queue here.
+        link = probe._link  # pyOCD keeps the deferred packet queue here.
         return link if link._deferred_transfer else None
 
     @property

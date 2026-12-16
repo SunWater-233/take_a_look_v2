@@ -12,6 +12,7 @@ if [[ ! -x "$backend_python" ]]; then
   exit 1
 fi
 
+"$backend_python" "$project_root/tool/backend_env.py" --check
 "$backend_python" "$project_root/tool/prepare_bundled_packs.py"
 
 "$backend_python" -m PyInstaller \

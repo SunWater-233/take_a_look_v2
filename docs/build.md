@@ -5,6 +5,23 @@
 
 云端三平台构建见 [GitHub Actions 接入与使用](github-actions.md)，macOS 本地构建见 [macOS 安装说明](macos-install.md)。
 
+## Python 后端依赖
+
+Windows、Linux 和 macOS 共用 `backend/pyproject.toml` 和 `backend/uv.lock`。
+使用 Python 3.11+ 在仓库根目录运行 `python tool/backend_env.py`。
+脚本优先使用 PATH 中的 uv。缺少时，它会在 `build/tools` 下的独立环境中安装指定版本的 uv。
+首次运行需要网络或可用缓存。完整打包和 CI 都会执行同一套同步逻辑。
+
+同步使用 `uv sync --locked --extra dev`，会按当前平台选择依赖并移除
+`backend/.venv` 中多余的包。请把个人工具安装在其他环境。
+单独构建后端时，脚本会先检查虚拟环境。可用该环境的 Python 执行
+`tool/backend_env.py --check` 复查。各平台的 `PYTHON-PACKAGES.txt` 记录实际安装的第三方包版本，
+例如 Linux 不需要 Windows 和 macOS 使用的 hidapi。
+
+维护依赖时，先调整必要的版本约束，再用 `uv lock --project backend --upgrade-package 包名`
+更新指定包，或用 `uv lock --project backend --upgrade` 全量更新。同步后运行后端测试，
+将声明与锁文件一同提交。常规构建不会重写锁文件。
+
 ## 常用命令
 
 Windows 项目根目录：

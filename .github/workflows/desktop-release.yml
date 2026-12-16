@@ -31,6 +31,8 @@ on:
       - 'tool/**'
       - 'macos/**'
       - 'backend/pyinstaller_hooks/**'
+      - 'backend/pyproject.toml'
+      - 'backend/uv.lock'
 
 permissions:
   contents: read
@@ -75,7 +77,7 @@ jobs:
           python-version: '3.11'
           architecture: ${{ matrix.arch }}
           cache: pip
-          cache-dependency-path: backend/pyproject.toml
+          cache-dependency-path: backend/uv.lock
       - name: Build script regression checks
         run: python -m unittest discover -s tool/tests -p 'test_*.py' -v
       - name: Windows packaging regression checks
@@ -117,7 +119,7 @@ jobs:
           echo "OPENSSL_STATIC=1" >> "$GITHUB_ENV"
           # Intel cryptography builds from source; cached dynamic wheels can
           # collide with the Python framework's older libssl. Build it statically.
-          echo "PIP_NO_CACHE_DIR=true" >> "$GITHUB_ENV"
+          echo "UV_NO_CACHE=1" >> "$GITHUB_ENV"
       - name: Build macOS app ZIP / DMG
         if: matrix.target == 'macos'
         shell: bash

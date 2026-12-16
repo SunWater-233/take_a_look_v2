@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,49 @@ from take_a_look_backend.models import SymbolInfo
 from take_a_look_backend.protocol import RpcMethod
 from take_a_look_backend.service import BackendService
 from test_gdb_remote import arm_firmware
+
+
+def test_pair_over_local_quic_without_phone():
+    """Cover the TLS exporter and reply stream even without the Rust fixture."""
+    from aioquic.asyncio import serve
+    from aioquic.quic.configuration import QuicConfiguration
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.now(timezone.utc)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "ember.local")])
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=1)).not_valid_after(now + timedelta(minutes=5))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("ember.local")]), critical=False)
+            .sign(key, hashes.SHA256()))
+
+    async def respond(reader, writer):
+        kind, data = await pairing.read_frame(reader)
+        assert kind == pairing.PAIR and json.loads(data)["name"] == "test"
+        reply = pairing.encoded({"server_id": "fixture", "pair_id": "local"})
+        writer.write(pairing.frame(pairing.OK, reply))
+        writer.write_eof()
+
+    async def exercise():
+        config = QuicConfiguration(is_client=False, alpn_protocols=["ember/2"],
+                                   certificate=cert, private_key=key)
+        server = await serve("127.0.0.1", 0, configuration=config,
+                             stream_handler=lambda r, w: asyncio.create_task(respond(r, w)))
+        try:
+            info = {"port": server._transport.get_extra_info("sockname")[1],
+                    "device": {"id": "fixture", "pairing": 1},
+                    "certificate_der": base64.b64encode(cert.public_bytes(serialization.Encoding.DER))}
+            codes = []
+            result = await asyncio.wait_for(pairing.pair("127.0.0.1", info, "test", codes.append), 5)
+            assert len(codes) == 1 and codes[0].isdecimal() and len(codes[0]) == 8
+            assert result["id"] == "fixture" and result["token"].startswith("pair:local:")
+        finally:
+            server.close()
+
+    asyncio.run(exercise())
 
 
 def until(operation, predicate, seconds=8):

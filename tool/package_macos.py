@@ -113,9 +113,9 @@ def main() -> None:
         source.mkdir()
         copy_sources(source)
         entitlements = patch_macos_project(source, architecture, version)
-        run(sys.executable, "-m", "venv", source / "backend/.venv")
+        manifest = temporary / "PYTHON-PACKAGES.txt"
+        run(sys.executable, "tool/backend_env.py", "--manifest", manifest, cwd=source)
         python = source / "backend/.venv/bin/python"
-        run(python, "-m", "pip", "install", "--disable-pip-version-check", "-e", "./backend[dev]", cwd=source)
         run(python, "-m", "pytest", "-q", "backend", cwd=source)
         # Reuse the checked pack cache; the preparation tool verifies every digest.
         run(python, PROJECT / "tool/prepare_bundled_packs.py")
@@ -135,7 +135,7 @@ def main() -> None:
         shutil.copytree(source / "backend/runtime", backend / "runtime", symlinks=True)
         shutil.copy2(source / "backend/pyproject.toml", backend / "pyproject.toml")
         # Include notices and dependency records in the delivered bundle.
-        (resources / "PYTHON-PACKAGES.txt").write_text(run(python, "-m", "pip", "freeze", capture=True), encoding="utf-8")
+        shutil.copy2(manifest, resources / manifest.name)
         shutil.copy2(source / "pubspec.lock", resources / "FLUTTER-PACKAGES.lock")
         info = {"version": version, "build_mode": options.mode, "architecture": architecture,
                 "source_revision": run("git", "-C", PROJECT, "rev-parse", "HEAD", capture=True).strip(),

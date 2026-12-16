@@ -27,7 +27,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-需要 Flutter、Python 3.11 或更高版本，以及平台构建工具。后端把 pyOCD 固定在 0.46.0；依赖有变动后重跑一次 `setup_backend.ps1`。
+需要 Flutter、Python 3.11 或更高版本，以及平台构建工具。三个桌面平台共用 [backend/uv.lock](backend/uv.lock)。依赖变更后，在项目根目录运行 `python tool/backend_env.py` 同步后端环境。详见[构建说明](docs/build.md)。
 
 应用按 `TAKE_A_LOOK_PYTHON` → `backend/.venv` → `backend/runtime/` → `PATH` 中 `python` 的顺序查找解释器；`TAKE_A_LOOK_BACKEND_DIR` 可以把后端源码指向别处。
 

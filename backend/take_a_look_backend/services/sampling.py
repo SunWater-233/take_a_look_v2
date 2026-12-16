@@ -20,6 +20,7 @@ class SamplingServiceMixin:
         next_memory_at = next_rtt_at = next_monitor_at = last_emit_at = time.perf_counter()
         previous_periods = None
         monitor_revision = -1
+        last_monitor_error = None
         last_sampling_error = None
         while not self._shutdown.is_set():
             if not self._controls_idle.is_set():
@@ -48,6 +49,7 @@ class SamplingServiceMixin:
                     if monitor_revision != self._monitor_schedule_revision:
                         monitor_revision = self._monitor_schedule_revision
                         next_monitor_at = now
+                        last_monitor_error = None
                     active = connected and not self._sampling_paused and self._debug.execution_state != "halted"
                     if self._reconcile_acquisition_clock_locked():
                         self._emit(EventName.STATE, self._sampling_clock_state())
@@ -67,9 +69,24 @@ class SamplingServiceMixin:
                         self._flush_pending_samples_locked(wait=False)
                     if connected:
                         if now >= next_monitor_at:
-                            next_monitor_at = self._poll_monitors_locked(now)
-                        deadlines.append(next_monitor_at)
-                    memory_enabled = (active and bool(self._capture_symbols_locked()) and
+                            try:
+                                next_monitor_at = self._poll_monitors_locked(now)
+                            except Exception as error:
+                                # The watch list and the chart request different reads.
+                                # A failed watch poll must not postpone capture's deadline.
+                                connected = not self._handle_connection_failure_locked(error)
+                                next_monitor_at = time.perf_counter() + 0.25
+                                message = error.message if isinstance(error, ProtocolError) else str(error)
+                                signature = (type(error), message)
+                                if connected and signature != last_monitor_error:
+                                    _LOG.exception("变量监视失败：%s", message)
+                                    self._emit(EventName.LOG, {"level": "error", "message": f"变量监视失败：{message}"})
+                                last_monitor_error = signature
+                            else:
+                                last_monitor_error = None
+                        if connected:
+                            deadlines.append(next_monitor_at)
+                    memory_enabled = (connected and active and bool(self._capture_symbols_locked()) and
                             self._memory.capabilities.memory_sampling and
                             not (rtt_enabled and rtt_protocol == "plus" and self._plus_rtt.is_started))
                     if not memory_enabled or self._pipeline.backpressure:
@@ -194,14 +211,14 @@ class SamplingServiceMixin:
                 elif can_read_memory:
                     memory.append(watch.symbol)
             next_at = min(next_at, watch.next_monitor_at)
-        if memory:
-            self._publish_watch_values_locked(self._memory.read_symbols(memory))
         # A fixed RTT producer retains its own rate. Throttle presentation,
         # without pretending this reduces traffic on the target's link.
         if pushed:
             for watch, (value, stamp) in pushed:
                 watch.value, watch.updated_at_ms = value, stamp
             self._emit(EventName.WATCH_VALUES, {"values": [self._watch_value_json(w) for w, _ in pushed]})
+        if memory:
+            self._publish_watch_values_locked(self._memory.read_symbols(memory))
         return max(now + 0.001, next_at)
 
     def _capture_symbols_locked(self) -> tuple:

@@ -1,10 +1,11 @@
 import logging
+import threading
 import traceback
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 from test_service import _FakeMemory, _FakeRtt
-from take_a_look_backend.models import SymbolInfo
+from take_a_look_backend.models import SymbolInfo, WatchedVariable
 from take_a_look_backend.protocol import EventName, ProtocolError
 from take_a_look_backend.service import BackendService
 from take_a_look_backend.services import sampling
@@ -47,5 +48,48 @@ def test_sampling_logs_traceback_once_per_failure_streak_and_keeps_retrying(tmp_
         assert messages == [f"采样失败：{fault.message}"] * 3
         assert all(deadline >= index + 0.25 for index, deadline in enumerate(waits[:2]))
         assert service._recording.sample_count == 0
+    finally:
+        service.close()
+
+
+def test_failing_monitor_does_not_starve_capture(tmp_path):
+    monitor = SymbolInfo("zero_force", 0x20000310, 1, "bool", ".data")
+    capture = SymbolInfo("speed_pid.err", 0x200003F4, 4, "float", ".bss")
+    memory = _FakeMemory()
+    monitor_failed = threading.Event()
+    samples_received = threading.Event()
+    frames = []
+
+    def read_symbols(symbols):
+        if monitor in symbols:
+            raise ProtocolError("memory_read_failed", "读取 0x20000310 失败")
+        assert tuple(symbols) == (capture,)
+        return {capture.key: 2.5}
+
+    def emit(name, payload):
+        if name is EventName.LOG and "变量监视失败" in payload["message"]:
+            monitor_failed.set()
+        if name is EventName.SAMPLES:
+            frames.extend(payload["frames"])
+            if len(frames) >= 3:
+                samples_received.set()
+
+    memory.read_symbols = Mock(side_effect=read_symbols)
+    service = BackendService(emit, memory_backend=memory, recording_directory=tmp_path,
+                             normal_rtt_backend=_FakeRtt(), plus_rtt_backend=_FakeRtt())
+    try:
+        with service._lock:
+            service._connection_status = "connected"
+            service._debug.execution_state = "running"
+            service._next_debug_poll_at = float("inf")
+            service._watches = {
+                monitor.key: WatchedVariable(monitor, "#ffffff", read_mode="monitor"),
+                capture.key: WatchedVariable(capture, "#ffffff", read_mode="capture", plot_enabled=True),
+            }
+        service._wake.set()
+
+        assert monitor_failed.wait(2)
+        assert samples_received.wait(2)
+        assert all(frame["values"] == {capture.key: 2.5} for frame in frames)
     finally:
         service.close()

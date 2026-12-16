@@ -217,6 +217,23 @@ def test_jlink_resynchronises_only_when_the_debug_port_is_unavailable(dp_accessi
     assert_probe_unlocked(probe)
 
 
+def test_swd_recovery_failure_preserves_frozen_memory_error():
+    target, probe = make_target()
+    backend = PyOcdMemoryBackend()
+    backend.target, backend.session = target, SimpleNamespace(probe=probe)
+    fault = TransferFaultError("original transfer failure")
+    with pytest.raises(ProtocolError) as failure:
+        raise ProtocolError("memory_read_failed", "读取内存失败") from fault
+    error = failure.value
+
+    with patch("take_a_look_backend.backends.pyocd_memory.recover_swd_link",
+               side_effect=TransferFaultError("DAP still unavailable")):
+        assert not backend.recover_swd_transfer(error)
+
+    assert error.__cause__ is fault
+    assert "DAP still unavailable" in fault.__notes__[0]
+
+
 @pytest.mark.parametrize("operation", ["ap_read", "ap_read_multiple", "ap_write",
                                        "dp_read", "dp_write"])
 def test_select_write_failure_releases_lock_before_next_thread_can_disconnect(operation):

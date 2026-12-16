@@ -177,7 +177,9 @@ class PyOcdMemoryBackend(TypedMemoryBackend):
                 try:
                     return recover_swd_link(self.target)
                 except Exception as recovery_error:
-                    error.add_note(f"SWD 重同步失败：{recovery_error}")
+                    # The RPC error wrapper is frozen. Annotate the transfer
+                    # exception so a failed recovery cannot stop the sampler.
+                    cause.add_note(f"SWD 重同步失败：{recovery_error}")
                     return False
             seen.add(id(cause))
             cause = cause.__cause__ or cause.__context__

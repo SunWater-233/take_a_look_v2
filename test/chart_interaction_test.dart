@@ -1036,6 +1036,37 @@ void main() {
     (const Offset(4, 40), false, true),
     (const Offset(30, -30), true, true),
   ]) {
+    testWidgets('macOS trackpad pinch locks the initial axes for $direction', (
+      tester,
+    ) async {
+      final controller = await pumpChart(tester);
+      addTearDown(controller.dispose);
+      controller.setPlotViewport(xMin: 4, xMax: 16, yMin: -2, yMax: 4);
+      final chart = find.byKey(const ValueKey('telemetry-chart-interaction'));
+      final position = tester.getCenter(chart);
+      final size = tester.getSize(chart);
+      final before = telemetryViewport(controller, size);
+      final gesture = await tester.createGesture(
+        kind: PointerDeviceKind.trackpad,
+      );
+
+      await sendTrackpadEvent(tester, 'direction', [
+        direction.dx.abs(),
+        direction.dy.abs(),
+      ]);
+      await gesture.panZoomStart(position);
+      await gesture.panZoomUpdate(position, scale: 1.25);
+      // Rotating the fingers during a pinch must not switch axes.
+      await sendTrackpadEvent(tester, 'direction', zoomX ? [0, 40] : [40, 0]);
+      await gesture.panZoomUpdate(position, scale: 1.5);
+      await gesture.panZoomEnd();
+      await sendTrackpadEvent(tester, 'direction', null);
+
+      final after = telemetryViewport(controller, size);
+      expect(after.xSpan, closeTo(before.xSpan / (zoomX ? 1.5 : 1), 1e-9));
+      expect(after.ySpan, closeTo(before.ySpan / (zoomY ? 1.5 : 1), 1e-9));
+    }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
+
     testWidgets(
       'Windows trackpad pinch scales the intended axes for $direction',
       (tester) async {

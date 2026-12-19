@@ -1,14 +1,29 @@
 import Cocoa
 import FlutterMacOS
+import ObjectiveC
 
-private final class PlotTrackpadDirection: NSGestureRecognizer {
+private final class PlotTrackpadDirection: NSResponder {
+  private static var associationKey: UInt8 = 0
+  private weak var view: NSView?
   private let channel: FlutterMethodChannel
   private var separation: NSPoint?
 
-  init(messenger: FlutterBinaryMessenger) {
+  static func install(on view: NSView, messenger: FlutterBinaryMessenger) {
+    guard objc_getAssociatedObject(view, &associationKey) == nil else { return }
+
+    // AppKit accepts indirect touches on NSView, but asserts on a gesture recognizer.
+    view.allowedTouchTypes.insert(.indirect)
+    let observer = PlotTrackpadDirection(view: view, messenger: messenger)
+    observer.nextResponder = view.nextResponder
+    // nextResponder is unretained. Keep the observer alive exactly as long as the view.
+    objc_setAssociatedObject(view, &associationKey, observer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    view.nextResponder = observer
+  }
+
+  private init(view: NSView, messenger: FlutterBinaryMessenger) {
+    self.view = view
     channel = FlutterMethodChannel(name: "take_a_look/plot_trackpad", binaryMessenger: messenger)
-    super.init(target: nil, action: nil)
-    allowedTouchTypes = .indirect
+    super.init()
   }
 
   required init?(coder: NSCoder) {
@@ -37,13 +52,24 @@ private final class PlotTrackpadDirection: NSGestureRecognizer {
     channel.invokeMethod("direction", arguments: span.map { [Double($0.x), Double($0.y)] })
   }
 
-  override func touchesBegan(with event: NSEvent) { updateDirection(from: event) }
-  override func touchesMoved(with event: NSEvent) { updateDirection(from: event) }
-  override func touchesEnded(with event: NSEvent) { updateDirection(from: event) }
-  override func touchesCancelled(with event: NSEvent) { report(nil) }
-  override func reset() {
-    super.reset()
+  override func touchesBegan(with event: NSEvent) {
+    updateDirection(from: event)
+    nextResponder?.touchesBegan(with: event)
+  }
+
+  override func touchesMoved(with event: NSEvent) {
+    updateDirection(from: event)
+    nextResponder?.touchesMoved(with: event)
+  }
+
+  override func touchesEnded(with event: NSEvent) {
+    updateDirection(from: event)
+    nextResponder?.touchesEnded(with: event)
+  }
+
+  override func touchesCancelled(with event: NSEvent) {
     report(nil)
+    nextResponder?.touchesCancelled(with: event)
   }
 }
 
@@ -57,7 +83,10 @@ public class TalDragPreviewPlugin: NSObject, FlutterPlugin {
     let instance = TalDragPreviewPlugin()
     instance.registrar = registrar
     registrar.addMethodCallDelegate(instance, channel: channel)
-    registrar.view?.superview?.addGestureRecognizer(PlotTrackpadDirection(messenger: registrar.messenger))
+    // Flutter's render view and desktop_drop's full-window overlay share this host.
+    if let view = registrar.view?.superview {
+      PlotTrackpadDirection.install(on: view, messenger: registrar.messenger)
+    }
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

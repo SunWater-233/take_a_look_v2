@@ -55,6 +55,23 @@ class _Workbench {
     await tester.pumpAndSettle();
   }
 
+  Future<void> waitForStartupLayout(bool Function() restored) async {
+    // initState already started a real file read. A second restore supersedes
+    // its result but can leave the first read open during Windows teardown.
+    for (var attempt = 0; attempt < 100 && !restored(); attempt++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(
+      restored(),
+      isTrue,
+      reason: 'The saved layout was not restored on startup',
+    );
+    await tester.pumpAndSettle();
+  }
+
   Future<void> dispose() async {
     if (disposed) return;
     disposed = true;
@@ -563,8 +580,9 @@ void main() {
         ),
       );
       await bench.mount();
-      await tester.runAsync(bench.workspace.restoreLayout);
-      await tester.pumpAndSettle();
+      await bench.waitForStartupLayout(
+        () => bench.frame('plot').panel == WorkspacePanelId.sourceDebug,
+      );
       expect(
         bench.frame('resources').chrome!.sidebar,
         WorkspaceSidebarSide.left,
@@ -916,8 +934,9 @@ void main() {
       expect(left.sidebarCollapsed, isTrue);
       await tester.pumpWidget(const SizedBox.shrink());
       await bench.mount();
-      await tester.runAsync(bench.workspace.restoreLayout);
-      await tester.pumpAndSettle();
+      await bench.waitForStartupLayout(
+        () => !bench.sidebarExpanded(WorkspaceSidebarSide.left),
+      );
       expect(find.byKey(const ValueKey('sidebar-handle-left')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('sidebar-handle-left')));
       await tester.pumpAndSettle();

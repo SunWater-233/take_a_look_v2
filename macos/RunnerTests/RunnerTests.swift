@@ -4,9 +4,17 @@ import XCTest
 
 class RunnerTests: XCTestCase {
 
-  func testExample() {
-    // If you add code to the Runner application, consider adding tests here.
-    // See https://developer.apple.com/documentation/xctest for more information about using XCTest.
+  @MainActor
+  func testTrackpadRegistrationPreservesFlutterResponderChain() throws {
+    // Launching the test host exercises plugin registration in awakeFromNib.
+    let controller = try XCTUnwrap(NSApplication.shared.windows.compactMap {
+      $0.contentViewController as? FlutterViewController
+    }.first)
+    let host = controller.view
+    XCTAssertTrue(host.allowedTouchTypes.contains(.indirect))
+    let observer = try XCTUnwrap(host.nextResponder)
+    XCTAssertFalse(observer === controller)
+    XCTAssertTrue(observer.nextResponder === controller)
   }
 
 }

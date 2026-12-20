@@ -6,10 +6,25 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <directmanipulation.h>
+#include <dwmapi.h>
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
+
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
 
 namespace {
 
@@ -156,17 +171,127 @@ class PlotTrackpad {
 class TalDragPreviewPlugin : public flutter::Plugin {
  public:
   explicit TalDragPreviewPlugin(flutter::PluginRegistrarWindows* registrar)
-      : registrar_(registrar), trackpad_(registrar) {
+      : registrar_(registrar),
+        trackpad_(registrar),
+        effects_channel_(registrar->messenger(), "take_a_look/window_effects",
+                         &flutter::StandardMethodCodec::GetInstance()) {
     window_proc_id_ = registrar_->RegisterTopLevelWindowProcDelegate(
         [this](HWND hwnd, UINT message, WPARAM wparam,
                LPARAM lparam) -> std::optional<LRESULT> {
           return HandleWindowMessage(hwnd, message, wparam, lparam);
         });
+    effects_channel_.SetMethodCallHandler(
+        [this](const auto& call, auto result) {
+          HandleEffectsMethodCall(call, std::move(result));
+        });
     RestoreForegroundFocusAfterCreation();
   }
 
   ~TalDragPreviewPlugin() override {
+    destroying_ = true;
     registrar_->UnregisterTopLevelWindowProcDelegate(window_proc_id_);
+  }
+
+  bool SetWindowOpacity(double opacity) {
+    const HWND window = GetRootWindow();
+    if (window == nullptr) return false;
+    const double clamped = opacity < 0.25 ? 0.25 : (opacity > 1.0 ? 1.0 : opacity);
+    LONG_PTR ex_style = GetWindowLongPtr(window, GWL_EXSTYLE);
+    if (clamped >= 0.999) {
+      if ((ex_style & WS_EX_LAYERED) != 0) {
+        SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+        SetWindowLongPtr(window, GWL_EXSTYLE, ex_style & ~WS_EX_LAYERED);
+      }
+      return true;
+    }
+    if ((ex_style & WS_EX_LAYERED) == 0) {
+      SetWindowLongPtr(window, GWL_EXSTYLE, ex_style | WS_EX_LAYERED);
+    }
+    const BYTE alpha = static_cast<BYTE>(clamped * 255.0 + 0.5);
+    return SetLayeredWindowAttributes(window, 0, alpha, LWA_ALPHA) != FALSE;
+  }
+
+  bool SetWindowBackdrop(const std::string& mode, uint32_t tint_argb,
+                         bool dark_mode, bool rounded_corners,
+                         double opacity) {
+    const HWND window = GetRootWindow();
+    if (window == nullptr) return false;
+    backdrop_configured_ = true;
+    translucent_backdrop_ = (mode != "solid");
+
+    const BOOL immersive_dark = dark_mode ? TRUE : FALSE;
+    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                          &immersive_dark, sizeof(immersive_dark));
+
+    // DWMWCP_ROUND = 2, DWMWCP_DEFAULT = 0.
+    const DWORD corner_pref = rounded_corners ? 2 : 0;
+    DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, &corner_pref,
+                          sizeof(corner_pref));
+
+    const uint32_t a = (tint_argb >> 24) & 0xFF;
+    const uint32_t r = (tint_argb >> 16) & 0xFF;
+    const uint32_t g = (tint_argb >> 8) & 0xFF;
+    const uint32_t b = tint_argb & 0xFF;
+    const uint32_t abgr = (a << 24) | (b << 16) | (g << 8) | r;
+    const uint32_t acrylic_abgr =
+        ((a == 0 ? 1u : a) << 24) | (b << 16) | (g << 8) | r;
+
+    constexpr int kAccentDisabled = 0;
+    constexpr int kAccentTransparentGradient = 2;
+    constexpr int kAccentBlurBehind = 3;
+    constexpr int kAccentAcrylicBlurBehind = 4;
+
+    constexpr DWORD kBackdropNone = 1;
+    constexpr DWORD kBackdropMainWindow = 2;       // Mica
+    constexpr DWORD kBackdropTransientWindow = 3;  // Acrylic
+
+    if (mode == "solid") {
+      SetAccentPolicy(window, kAccentDisabled, 0, 0);
+      DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &kBackdropNone,
+                            sizeof(kBackdropNone));
+      const MARGINS shadow_margin = {0, 0, 1, 0};
+      DwmExtendFrameIntoClientArea(window, &shadow_margin);
+      SetWindowOpacity(opacity);
+      return true;
+    }
+
+    const MARGINS full_glass = {-1, -1, -1, -1};
+    DwmExtendFrameIntoClientArea(window, &full_glass);
+
+    bool ok = false;
+    if (mode == "transparent") {
+      DwmSetWindowAttribute(window, DWMWA_SYSTEMBACKDROP_TYPE, &kBackdropNone,
+                            sizeof(kBackdropNone));
+      ok = SetAccentPolicy(window, kAccentTransparentGradient, 2, abgr);
+    } else {
+      // Clear legacy accent policy so Windows 11 system backdrop renders cleanly
+      // without drag lag.
+      SetAccentPolicy(window, kAccentDisabled, 0, 0);
+
+      if (mode == "mica") {
+        const HRESULT hr = DwmSetWindowAttribute(
+            window, DWMWA_SYSTEMBACKDROP_TYPE, &kBackdropMainWindow,
+            sizeof(kBackdropMainWindow));
+        ok = SUCCEEDED(hr) ||
+             SetAccentPolicy(window, kAccentBlurBehind, 2, acrylic_abgr);
+      } else if (mode == "blur") {
+        const HRESULT hr = DwmSetWindowAttribute(
+            window, DWMWA_SYSTEMBACKDROP_TYPE, &kBackdropTransientWindow,
+            sizeof(kBackdropTransientWindow));
+        ok = SUCCEEDED(hr) ||
+             SetAccentPolicy(window, kAccentBlurBehind, 2, acrylic_abgr);
+      } else {
+        // "acrylic" or "liquidGlass": native Windows 11 Acrylic Gaussian blur,
+        // falling back to Windows 10 SetWindowCompositionAttribute Acrylic.
+        const HRESULT hr = DwmSetWindowAttribute(
+            window, DWMWA_SYSTEMBACKDROP_TYPE, &kBackdropTransientWindow,
+            sizeof(kBackdropTransientWindow));
+        ok = SUCCEEDED(hr) ||
+             SetAccentPolicy(window, kAccentAcrylicBlurBehind, 2, acrylic_abgr);
+      }
+    }
+    SetWindowOpacity(opacity);
+    return ok;
   }
 
   void SetClickThrough(bool enabled) {
@@ -194,12 +319,133 @@ class TalDragPreviewPlugin : public flutter::Plugin {
     return GetAncestor(registrar_->GetView()->GetNativeWindow(), GA_ROOT);
   }
 
+  bool SetAccentPolicy(HWND hwnd, int state, int flags, uint32_t abgr) {
+    struct AccentPolicy {
+      int accent_state;
+      int accent_flags;
+      uint32_t gradient_color;
+      int animation_id;
+    };
+    struct WindowCompositionAttribData {
+      int attrib;
+      PVOID data;
+      SIZE_T size_of_data;
+    };
+    using SetWindowCompositionAttributeFn =
+        BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
+
+    const HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (!user32) return false;
+    const auto set_attrib = reinterpret_cast<SetWindowCompositionAttributeFn>(
+        GetProcAddress(user32, "SetWindowCompositionAttribute"));
+    if (!set_attrib) return false;
+
+    AccentPolicy policy = {state, flags, abgr, 0};
+    WindowCompositionAttribData data = {19, &policy, sizeof(policy)};
+    return set_attrib(hwnd, &data) != FALSE;
+  }
+
+  void HandleEffectsMethodCall(
+      const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+    const auto* arguments =
+        std::get_if<flutter::EncodableMap>(call.arguments());
+    if (call.method_name() == "setWindowOpacity") {
+      if (arguments == nullptr) {
+        result->Error("invalid_arguments", "Expected an argument map");
+        return;
+      }
+      double opacity = 1.0;
+      if (const auto it = arguments->find(flutter::EncodableValue("opacity"));
+          it != arguments->end() && std::holds_alternative<double>(it->second)) {
+        opacity = std::get<double>(it->second);
+      }
+      result->Success(flutter::EncodableValue(SetWindowOpacity(opacity)));
+      return;
+    }
+    if (call.method_name() != "setWindowBackdrop") {
+      result->NotImplemented();
+      return;
+    }
+    if (arguments == nullptr) {
+      result->Error("invalid_arguments", "Expected an argument map");
+      return;
+    }
+    std::string mode = "liquidGlass";
+    if (const auto it = arguments->find(flutter::EncodableValue("mode"));
+        it != arguments->end() && std::holds_alternative<std::string>(it->second)) {
+      mode = std::get<std::string>(it->second);
+    }
+    uint32_t tint_argb = 0xCC161616;
+    if (const auto it = arguments->find(flutter::EncodableValue("tintColor"));
+        it != arguments->end()) {
+      if (const auto* val64 = std::get_if<int64_t>(&it->second)) {
+        tint_argb = static_cast<uint32_t>(*val64);
+      } else if (const auto* val32 = std::get_if<int32_t>(&it->second)) {
+        tint_argb = static_cast<uint32_t>(*val32);
+      }
+    }
+    bool dark_mode = true;
+    if (const auto it = arguments->find(flutter::EncodableValue("darkMode"));
+        it != arguments->end() && std::holds_alternative<bool>(it->second)) {
+      dark_mode = std::get<bool>(it->second);
+    }
+    bool rounded_corners = true;
+    if (const auto it =
+            arguments->find(flutter::EncodableValue("roundedCorners"));
+        it != arguments->end() && std::holds_alternative<bool>(it->second)) {
+      rounded_corners = std::get<bool>(it->second);
+    }
+    double opacity = 1.0;
+    if (const auto it = arguments->find(flutter::EncodableValue("opacity"));
+        it != arguments->end() && std::holds_alternative<double>(it->second)) {
+      opacity = std::get<double>(it->second);
+    }
+    const bool ok =
+        SetWindowBackdrop(mode, tint_argb, dark_mode, rounded_corners, opacity);
+    result->Success(flutter::EncodableValue(ok));
+  }
+
+  void NotifyWindowState(bool active, bool interacting) {
+    if (destroying_ || !backdrop_configured_) return;
+    if (window_active_ == active && window_interacting_ == interacting) return;
+    window_active_ = active;
+    window_interacting_ = interacting;
+    effects_channel_.InvokeMethod(
+        "windowStateChanged",
+        std::make_unique<flutter::EncodableValue>(flutter::EncodableMap{
+            {flutter::EncodableValue("active"), flutter::EncodableValue(active)},
+            {flutter::EncodableValue("interacting"),
+             flutter::EncodableValue(interacting)},
+        }));
+  }
+
   std::optional<LRESULT> HandleWindowMessage(HWND hwnd, UINT message,
                                              WPARAM wparam, LPARAM lparam) {
     if (hwnd != GetRootWindow()) return std::nullopt;
     const bool preview =
         (GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0;
     switch (message) {
+      case WM_DESTROY:
+      case WM_NCDESTROY:
+        destroying_ = true;
+        break;
+      case WM_DWMCOMPOSITIONCHANGED:
+        if (translucent_backdrop_) {
+          const MARGINS full_glass = {-1, -1, -1, -1};
+          DwmExtendFrameIntoClientArea(hwnd, &full_glass);
+        }
+        break;
+      case WM_ENTERSIZEMOVE:
+        if (!preview && IsWindowVisible(hwnd)) {
+          NotifyWindowState(window_active_, true);
+        }
+        break;
+      case WM_EXITSIZEMOVE:
+        if (!preview && IsWindowVisible(hwnd)) {
+          NotifyWindowState(window_active_, false);
+        }
+        break;
       case WM_WINDOWPOSCHANGING: {
         auto* position = reinterpret_cast<WINDOWPOS*>(lparam);
         if (preview ||
@@ -208,14 +454,15 @@ class TalDragPreviewPlugin : public flutter::Plugin {
         }
         break;
       }
-      case WM_ACTIVATE:
+      case WM_ACTIVATE: {
+        const bool active = LOWORD(wparam) != WA_INACTIVE;
         // desktop_multi_window otherwise focuses even deactivated or hidden
         // windows. Both previews and idle detached windows must remain inert.
-        if (LOWORD(wparam) == WA_INACTIVE || preview ||
-            !IsWindowVisible(hwnd)) {
+        if (!active || preview || !IsWindowVisible(hwnd)) {
           return 0;
         }
         break;
+      }
       case WM_SETFOCUS:
         if (!preview && IsWindowVisible(hwnd) &&
             GetForegroundWindow() == hwnd) {
@@ -245,7 +492,13 @@ class TalDragPreviewPlugin : public flutter::Plugin {
 
   flutter::PluginRegistrarWindows* registrar_;
   PlotTrackpad trackpad_;
+  flutter::MethodChannel<flutter::EncodableValue> effects_channel_;
   int window_proc_id_ = -1;
+  bool window_active_ = true;
+  bool window_interacting_ = false;
+  bool backdrop_configured_ = false;
+  bool translucent_backdrop_ = false;
+  bool destroying_ = false;
 };
 
 }  // namespace

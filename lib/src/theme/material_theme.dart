@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'interaction.dart';
 import 'menus.dart';
+import 'theme_spec.dart';
 import 'tokens.dart';
 
 /// Local visual state shared by buttons that behave like a selected toggle.
@@ -58,11 +59,30 @@ ButtonStyle talCaptionButtonStyle(TalUiTheme ui, {required bool close}) {
   );
 }
 
-ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
+ThemeData buildTalTheme({
+  TalInputMode inputMode = TalInputMode.mouseKeyboard,
+  TalThemeDefinition theme = const TalClassicDarkTheme(),
+  TalWindowTheme? windowOverride,
+}) {
   final ui = TalUiTheme(inputMode: inputMode);
+  final colors = theme.colors;
+  final window = windowOverride ?? theme.window;
+  final motion = theme.motion;
+  final surfaceTheme = TalSurfaceTheme(
+    themeId: theme.id,
+    decorator: theme.decorator,
+  );
+  final fontFamily = theme.fontFamily;
+  final fontFamilyFallback = theme.fontFamilyFallback;
+  final controlBorder = BorderSide(color: colors.controlBorder);
   final radius = ui.controlRadius;
+  final bodyStyle = talBody.copyWith(
+    color: colors.text,
+    fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
+  );
   final buttonTextStyle = WidgetStatePropertyAll(
-    talBody.copyWith(fontWeight: FontWeight.w400),
+    bodyStyle.copyWith(fontWeight: FontWeight.w400),
   );
   final controlSize = WidgetStatePropertyAll(Size(0, ui.controlHeight));
   final controlMaximumSize = WidgetStatePropertyAll(
@@ -70,66 +90,77 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
   );
   final menuShape = RoundedRectangleBorder(
     borderRadius: ui.menuRadius,
-    side: talControlBorder,
+    side: controlBorder,
   );
   final menuStyle = talContextMenuStyle.copyWith(
+    backgroundColor: WidgetStatePropertyAll(colors.surfaceAlt),
+    shadowColor: WidgetStatePropertyAll(colors.shadow),
     minimumSize: WidgetStatePropertyAll(Size(ui.menuMinWidth, 0)),
     shape: WidgetStatePropertyAll(menuShape),
   );
+  final colorScheme = ColorScheme(
+    brightness: theme.brightness,
+    primary: colors.accent,
+    onPrimary: colors.onAccent,
+    primaryContainer: colors.selection,
+    onPrimaryContainer: colors.text,
+    secondary: colors.muted,
+    onSecondary: colors.background,
+    secondaryContainer: colors.surfaceAlt,
+    onSecondaryContainer: colors.text,
+    tertiary: colors.info,
+    onTertiary: colors.background,
+    tertiaryContainer: colors.surfaceAlt,
+    onTertiaryContainer: colors.text,
+    surface: colors.surface,
+    onSurface: colors.text,
+    onSurfaceVariant: colors.muted,
+    surfaceDim: colors.background,
+    surfaceBright: colors.hover,
+    surfaceContainerLowest: colors.input,
+    surfaceContainerLow: colors.background,
+    surfaceContainer: colors.surface,
+    surfaceContainerHigh: colors.surfaceAlt,
+    surfaceContainerHighest: colors.hover,
+    surfaceTint: Colors.transparent,
+    outline: colors.controlBorder,
+    outlineVariant: colors.borderSoft,
+    error: colors.error,
+    onError: colors.background,
+    errorContainer: colors.errorContainer,
+    onErrorContainer: colors.text,
+    inverseSurface: colors.text,
+    onInverseSurface: colors.background,
+    inversePrimary: colors.accentPressed,
+    shadow: colors.shadow,
+    scrim: colors.shadow,
+  );
   final base = ThemeData(
-    brightness: Brightness.dark,
+    brightness: theme.brightness,
     useMaterial3: true,
-    fontFamily: talFontFamily,
-    fontFamilyFallback: talFontFamilyFallback,
-    scaffoldBackgroundColor: TalColors.background,
-    colorScheme: const ColorScheme.dark(
-      primary: TalColors.accent,
-      onPrimary: TalColors.onAccent,
-      primaryContainer: TalColors.selection,
-      onPrimaryContainer: TalColors.text,
-      secondary: TalColors.muted,
-      onSecondary: TalColors.background,
-      secondaryContainer: TalColors.surfaceAlt,
-      onSecondaryContainer: TalColors.text,
-      tertiary: TalColors.info,
-      onTertiary: TalColors.background,
-      tertiaryContainer: TalColors.surfaceAlt,
-      onTertiaryContainer: TalColors.text,
-      surface: TalColors.surface,
-      onSurface: TalColors.text,
-      onSurfaceVariant: TalColors.muted,
-      surfaceDim: TalColors.background,
-      surfaceBright: TalColors.hover,
-      surfaceContainerLowest: TalColors.input,
-      surfaceContainerLow: TalColors.background,
-      surfaceContainer: TalColors.surface,
-      surfaceContainerHigh: TalColors.surfaceAlt,
-      surfaceContainerHighest: TalColors.hover,
-      surfaceTint: Colors.transparent,
-      outline: TalColors.controlBorder,
-      outlineVariant: TalColors.borderSoft,
-      error: TalColors.error,
-      onError: TalColors.background,
-      errorContainer: TalColors.errorContainer,
-      onErrorContainer: TalColors.text,
-      inverseSurface: TalColors.text,
-      onInverseSurface: TalColors.background,
-      inversePrimary: TalColors.accentPressed,
-      shadow: TalColors.shadow,
-      scrim: TalColors.shadow,
-    ),
+    fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
+    scaffoldBackgroundColor: colors.background,
+    colorScheme: colorScheme,
+    pageTransitionsTheme: theme.pageTransitionsTheme,
   );
 
   return base.copyWith(
-    extensions: [ui],
-    splashColor: TalColors.accent.withAlpha(28),
-    hoverColor: TalColors.hover,
-    disabledColor: TalColors.disabled,
-    dividerColor: TalColors.border,
+    extensions: <ThemeExtension<dynamic>>[
+      ui,
+      colors,
+      window,
+      motion,
+      surfaceTheme,
+    ],
+    splashColor: colors.accent.withAlpha(28),
+    hoverColor: colors.hover,
+    disabledColor: colors.disabled,
+    dividerColor: colors.border,
     textSelectionTheme: TextSelectionThemeData(
-      cursorColor: TalColors.accent,
-      selectionColor: TalColors.accent.withValues(alpha: 0.25),
-      selectionHandleColor: TalColors.accent,
+      cursorColor: colors.accent,
+      selectionColor: colors.accent.withValues(alpha: 0.25),
+      selectionHandleColor: colors.accent,
     ),
     menuTheme: MenuThemeData(style: menuStyle),
     menuButtonTheme: MenuButtonThemeData(
@@ -140,90 +171,100 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
         maximumSize: WidgetStatePropertyAll(
           Size(double.infinity, ui.menuItemHeight),
         ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? colors.muted
+              : colors.text,
+        ),
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.hovered) ||
+                  states.contains(WidgetState.focused) ||
+                  states.contains(WidgetState.pressed)
+              ? colors.hover
+              : Colors.transparent,
+        ),
         visualDensity: VisualDensity.standard,
       ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: TalColors.surface,
+      backgroundColor: colors.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: ui.dialogRadius,
-        side: ui.touchOptimized ? BorderSide.none : talControlBorder,
+        side: ui.touchOptimized ? BorderSide.none : controlBorder,
       ),
       constraints: BoxConstraints(maxWidth: ui.dialogMaxWidth),
       titleTextStyle: TextStyle(
-        color: TalColors.heading,
-        fontFamily: talFontFamily,
-        fontFamilyFallback: talFontFamilyFallback,
+        color: colors.heading,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
         fontSize: ui.touchOptimized ? 24 : 18,
       ),
       contentTextStyle: base.textTheme.bodyMedium?.copyWith(
-        color: TalColors.text,
+        color: colors.text,
         fontSize: ui.touchOptimized ? 16 : 13,
       ),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: TalColors.surfaceAlt,
+      color: colors.surfaceAlt,
       surfaceTintColor: Colors.transparent,
-      shadowColor: TalColors.shadow,
+      shadowColor: colors.shadow,
       elevation: 8,
       shape: menuShape,
       menuPadding: const EdgeInsets.symmetric(vertical: 4),
-      textStyle: const TextStyle(
-        color: TalColors.text,
-        fontFamily: talFontFamily,
-        fontFamilyFallback: talFontFamilyFallback,
+      textStyle: TextStyle(
+        color: colors.text,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
         fontSize: 13.5,
       ),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
           color: states.contains(WidgetState.disabled)
-              ? TalColors.muted
-              : TalColors.text,
-          fontFamily: talFontFamily,
-          fontFamilyFallback: talFontFamilyFallback,
+              ? colors.muted
+              : colors.text,
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
           fontSize: 13.5,
         ),
       ),
     ),
     textTheme: base.textTheme.apply(
-      bodyColor: TalColors.text,
-      displayColor: TalColors.heading,
-      fontFamily: talFontFamily,
-      fontFamilyFallback: talFontFamilyFallback,
+      bodyColor: colors.text,
+      displayColor: colors.heading,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
     ),
     tooltipTheme: TooltipThemeData(
       waitDuration: const Duration(milliseconds: 500),
       decoration: BoxDecoration(
-        color: TalColors.surfaceAlt,
+        color: colors.surfaceAlt,
         borderRadius: radius,
-        border: const Border.fromBorderSide(talControlBorder),
+        border: Border.fromBorderSide(controlBorder),
       ),
-      textStyle: const TextStyle(
-        color: TalColors.text,
+      textStyle: TextStyle(
+        color: colors.text,
         fontSize: 13,
-        fontFamily: talFontFamily,
-        fontFamilyFallback: talFontFamilyFallback,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
       isDense: !ui.touchOptimized,
       filled: true,
-      fillColor: TalColors.input,
-      hintStyle: const TextStyle(color: TalColors.muted, fontSize: 13),
-      labelStyle: const TextStyle(color: TalColors.muted, fontSize: 13),
+      fillColor: colors.input,
+      hintStyle: TextStyle(color: colors.muted, fontSize: 13),
+      labelStyle: TextStyle(color: colors.muted, fontSize: 13),
       contentPadding: ui.fieldPadding,
-      border: OutlineInputBorder(
-        borderRadius: radius,
-        borderSide: talControlBorder,
-      ),
+      border: OutlineInputBorder(borderRadius: radius, borderSide: controlBorder),
       enabledBorder: OutlineInputBorder(
         borderRadius: radius,
-        borderSide: talControlBorder,
+        borderSide: controlBorder,
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: radius,
-        borderSide: const BorderSide(color: TalColors.accent),
+        borderSide: BorderSide(color: colors.accent),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
@@ -237,21 +278,21 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
         ),
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
-              ? TalColors.disabled
-              : TalColors.onAccent,
+              ? colors.disabled
+              : colors.onAccent,
         ),
         overlayColor: const WidgetStatePropertyAll(Colors.transparent),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return TalColors.surfaceAlt;
+            return colors.surfaceAlt;
           }
           if (states.contains(WidgetState.pressed)) {
-            return TalColors.accentPressed;
+            return colors.accentPressed;
           }
           if (states.contains(WidgetState.hovered)) {
-            return TalColors.accentHover;
+            return colors.accentHover;
           }
-          return TalColors.accent;
+          return colors.accent;
         }),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(borderRadius: radius),
@@ -271,8 +312,8 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
         ),
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
-              ? TalColors.disabled
-              : TalColors.text,
+              ? colors.disabled
+              : colors.text,
         ),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
@@ -281,7 +322,7 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
           return states.contains(WidgetState.hovered) ||
                   states.contains(WidgetState.focused) ||
                   states.contains(WidgetState.pressed)
-              ? TalColors.hover
+              ? colors.hover
               : Colors.transparent;
         }),
         shape: WidgetStatePropertyAll(
@@ -302,29 +343,29 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
         ),
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
-              ? TalColors.disabled
-              : TalColors.text,
+              ? colors.disabled
+              : colors.text,
         ),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return TalColors.surfaceAlt;
+            return colors.surfaceAlt;
           }
           return states.contains(WidgetState.hovered) ||
                   states.contains(WidgetState.focused) ||
                   states.contains(WidgetState.pressed)
-              ? TalColors.hover
-              : TalColors.surfaceAlt;
+              ? colors.hover
+              : colors.surfaceAlt;
         }),
         side: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
-            return const BorderSide(color: TalColors.borderSoft);
+            return BorderSide(color: colors.borderSoft);
           }
           return BorderSide(
             color: states.contains(WidgetState.focused)
-                ? TalColors.accent
+                ? colors.accent
                 : states.contains(WidgetState.hovered)
-                ? TalColors.muted
-                : TalColors.controlBorder,
+                ? colors.muted
+                : colors.controlBorder,
           );
         }),
         shape: WidgetStatePropertyAll(
@@ -343,8 +384,8 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
         padding: const WidgetStatePropertyAll(EdgeInsets.zero),
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
-              ? TalColors.disabled
-              : TalColors.text,
+              ? colors.disabled
+              : colors.text,
         ),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
@@ -353,7 +394,7 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
           return states.contains(WidgetState.hovered) ||
                   states.contains(WidgetState.focused) ||
                   states.contains(WidgetState.pressed)
-              ? TalColors.hover
+              ? colors.hover
               : Colors.transparent;
         }),
         shape: const WidgetStatePropertyAll(
@@ -372,18 +413,18 @@ ThemeData buildTalTheme({TalInputMode inputMode = TalInputMode.mouseKeyboard}) {
           : VisualDensity.compact,
       fillColor: WidgetStateProperty.resolveWith((states) {
         if (states.contains(WidgetState.disabled)) {
-          return TalColors.surfaceAlt;
+          return colors.surfaceAlt;
         }
         return states.contains(WidgetState.selected)
-            ? TalColors.accent
-            : TalColors.input;
+            ? colors.accent
+            : colors.input;
       }),
       checkColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.disabled)
-            ? TalColors.disabled
-            : TalColors.onAccent,
+            ? colors.disabled
+            : colors.onAccent,
       ),
-      side: talControlBorder,
+      side: controlBorder,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
     ),
     dropdownMenuTheme: DropdownMenuThemeData(menuStyle: menuStyle),

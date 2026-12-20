@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:material_ui/material_ui.dart';
@@ -238,7 +239,7 @@ class DetachedWindowCoordinator {
     );
     _assign(target, activePanel: panel, panels: targetPanels);
     await target.controller.show();
-    if (windowSync.isStarted) unawaited(prewarm());
+    if (windowSync.isStarted && !Platform.isWindows) unawaited(prewarm());
     return true;
   }
 
@@ -264,7 +265,7 @@ class DetachedWindowCoordinator {
       await source.controller.show();
     }
     _assign(source, activePanel: remaining.firstOrNull, panels: remaining);
-    if (windowSync.isStarted) unawaited(prewarm());
+    if (windowSync.isStarted && !Platform.isWindows) unawaited(prewarm());
     return true;
   }
 
@@ -454,7 +455,7 @@ class DetachedWindowCoordinator {
       _clearAssignment(entry);
     }
 
-    if (windowSync.isStarted) unawaited(prewarm());
+    if (windowSync.isStarted && !Platform.isWindows) unawaited(prewarm());
     return released.toSet().toList(growable: false);
   }
 

@@ -11,6 +11,7 @@ struct _TalDragPreviewPlugin {
   GObject parent_instance;
   FlView* view;
   FlMethodChannel* channel;
+  FlMethodChannel* effects_channel;
   TalWindowInput* input;
   bool wayland_registered;
 };
@@ -63,6 +64,17 @@ static void handle_method(TalDragPreviewPlugin* self, FlMethodCall* call) {
   }
   fl_method_call_respond(call, response, nullptr);
 }
+static void handle_effects_method(TalDragPreviewPlugin*, FlMethodCall* call) {
+  const char* method = fl_method_call_get_name(call);
+  g_autoptr(FlMethodResponse) response = nullptr;
+  if (!strcmp(method, "setWindowBackdrop") || !strcmp(method, "setWindowOpacity")) {
+    g_autoptr(FlValue) ok = fl_value_new_bool(false);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(ok));
+  } else {
+    response = FL_METHOD_RESPONSE(fl_method_not_implemented_response_new());
+  }
+  fl_method_call_respond(call, response, nullptr);
+}
 static void tal_drag_preview_plugin_dispose(GObject* object) {
   auto* self = TAL_DRAG_PREVIEW_PLUGIN(object);
   if (self->wayland_registered) {
@@ -72,6 +84,7 @@ static void tal_drag_preview_plugin_dispose(GObject* object) {
   delete self->input;
   self->input = nullptr;
   g_clear_object(&self->channel);
+  g_clear_object(&self->effects_channel);
   G_OBJECT_CLASS(tal_drag_preview_plugin_parent_class)->dispose(object);
 }
 static void tal_drag_preview_plugin_class_init(TalDragPreviewPluginClass* klass) {
@@ -89,6 +102,13 @@ void tal_drag_preview_plugin_register_with_registrar(FlPluginRegistrar* registra
   fl_method_channel_set_method_call_handler(plugin->channel,
       [](FlMethodChannel*, FlMethodCall* call, gpointer data) {
         handle_method(TAL_DRAG_PREVIEW_PLUGIN(data), call);
+      }, plugin, nullptr);
+  plugin->effects_channel = fl_method_channel_new(
+      fl_plugin_registrar_get_messenger(registrar),
+      "take_a_look/window_effects", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(plugin->effects_channel,
+      [](FlMethodChannel*, FlMethodCall* call, gpointer data) {
+        handle_effects_method(TAL_DRAG_PREVIEW_PLUGIN(data), call);
       }, plugin, nullptr);
   if (is_wayland(plugin)) {
     TalWaylandDragRegister(plugin->view, plugin->channel);

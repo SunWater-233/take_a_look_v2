@@ -15,6 +15,7 @@ Future<void> launchWorkbench(
   List<String> args, {
   required Widget Function(DetachedPanelLaunch? launch) appBuilder,
   String title = 'Take A Look - Take A Look 调参上位机',
+  TalThemeRegistry? themeRegistry,
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
   TalDragPreview.debugNativeDrag =
@@ -28,11 +29,24 @@ Future<void> launchWorkbench(
 
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     await windowManager.ensureInitialized();
+    TalThemeController? startupTheme;
+    if (panel == null) {
+      startupTheme = TalThemeController(registry: themeRegistry);
+      await startupTheme.load();
+    }
+    final startupWindow = startupTheme?.effectiveWindowTheme;
+    final startupBackground = startupWindow?.usesTransparentCanvas == true
+        ? Colors.transparent
+        : (startupTheme?.currentTheme.colors.background ??
+              TalColors.background);
+
     firstFrameReady = Completer<void>();
     final options = WindowOptions(
       // Detached panels retain their workspace size without a fixed minimum.
       size: launch?.initialSize,
-      backgroundColor: TalColors.background,
+      backgroundColor: panel == null
+          ? startupBackground
+          : TalColors.background,
       title: panel == null
           ? title
           : launch?.role == SecondaryWindowRole.dragPreview
@@ -48,6 +62,14 @@ Future<void> launchWorkbench(
         await firstFrameReady!.future;
         // Secondary engines remain hidden until the main window assigns them.
         if (panel == null) {
+          // Apply native backdrop & opacity after window_manager configures the
+          // hidden title bar so DWM attributes are not overwritten and no white
+          // frame flashes before the first paint.
+          final theme = startupTheme;
+          if (theme != null) {
+            await theme.applyNativeWindowTheme();
+            theme.dispose();
+          }
           await windowManager.show();
           await windowManager.focus();
         }

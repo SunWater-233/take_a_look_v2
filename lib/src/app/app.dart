@@ -32,6 +32,8 @@ class TakeALookApp extends StatefulWidget {
     this.secondaryWindowRole = SecondaryWindowRole.detachedPanel,
     this.enableBackend = false,
     this.controller,
+    this.themeController,
+    this.themes = const <TalThemeDefinition>[],
     this.workbenchToolbar,
     this.layoutFile,
     this.inputModeOverride,
@@ -46,6 +48,13 @@ class TakeALookApp extends StatefulWidget {
 
   /// An injected controller is owned and disposed by its caller.
   final TakeALookController? controller;
+
+  /// Optional theme controller owned and disposed by its caller.
+  final TalThemeController? themeController;
+
+  /// Additional themes registered into the internal registry when
+  /// [themeController] is not supplied.
+  final List<TalThemeDefinition> themes;
   final Widget? workbenchToolbar;
   final File? layoutFile;
   final TalInputMode? inputModeOverride;
@@ -57,10 +66,12 @@ class TakeALookApp extends StatefulWidget {
 
 class _TakeALookAppState extends State<TakeALookApp> with WindowListener {
   late final TakeALookController controller;
+  late final TalThemeController _themeController;
   final _recordingStorage = RecordingStorage();
   MainWindowSync? windowSync;
   BackendClient? backendClient;
   AppUpdateController? updates;
+  bool _windowListenerAttached = false;
   WorkspacePanelId? detachedPanel;
   List<WorkspacePanelId> detachedPanels = const <WorkspacePanelId>[];
   bool detachedWindowAssigned = false;
@@ -70,9 +81,17 @@ class _TakeALookAppState extends State<TakeALookApp> with WindowListener {
   bool _tabDragPreviewActive = false;
   bool _tabDragPreviewVisible = false;
 
+  bool get _isDesktopHost =>
+      !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
   @override
   void initState() {
     super.initState();
+    _themeController =
+        widget.themeController ??
+        TalThemeController(
+          registry: TalThemeRegistry(initialThemes: widget.themes),
+        );
     if (widget.detachedPanel == null) {
       if (widget.controller != null) {
         controller = widget.controller!;
@@ -105,6 +124,15 @@ class _TakeALookAppState extends State<TakeALookApp> with WindowListener {
       if (widget.enableBackend) {
         unawaited(updates!.initialize(automatic: kReleaseMode));
       }
+      if (widget.themeController == null && widget.enableBackend) {
+        unawaited(
+          _themeController.initialize(applyNativeEffects: _isDesktopHost),
+        );
+      }
+      if (_isDesktopHost && (widget.enableBackend || widget.themeController != null)) {
+        windowManager.addListener(this);
+        _windowListenerAttached = true;
+      }
     } else {
       detachedPanel = widget.detachedPanel;
       detachedPanels = widget.detachedPanels ?? const <WorkspacePanelId>[];
@@ -122,6 +150,7 @@ class _TakeALookAppState extends State<TakeALookApp> with WindowListener {
       controller = remoteController;
       controller.setPresentationActive(false);
       windowManager.addListener(this);
+      _windowListenerAttached = true;
       unawaited(windowManager.setPreventClose(true));
       unawaited(
         initializeDetachedWindow(
@@ -268,6 +297,18 @@ class _TakeALookAppState extends State<TakeALookApp> with WindowListener {
       mounted && _tabDragPreviewActive && _tabDragPreviewSession == session;
 
   @override
+  void onWindowFocus() {
+    if (widget.detachedPanel != null) return;
+    _themeController.updateWindowState(active: true);
+  }
+
+  @override
+  void onWindowBlur() {
+    if (widget.detachedPanel != null) return;
+    _themeController.updateWindowState(active: false);
+  }
+
+  @override
   void onWindowClose() {
     if (widget.detachedPanel == null) return;
     if (widget.secondaryWindowRole == SecondaryWindowRole.dragPreview) {
@@ -298,64 +339,73 @@ class _TakeALookAppState extends State<TakeALookApp> with WindowListener {
 
   @override
   void dispose() {
-    if (widget.detachedPanel != null) windowManager.removeListener(this);
+    if (_windowListenerAttached) windowManager.removeListener(this);
     unawaited(windowSync?.dispose());
     backendClient?.eventHandler = null;
     unawaited(backendClient?.close());
     if (widget.controller == null) controller.dispose();
+    if (widget.themeController == null) _themeController.dispose();
     updates?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return TalInteractionRegion(
-      builder: (context, inputMode) => MaterialApp(
-        debugShowCheckedModeBanner: false,
-        title: 'Take A Look',
-        theme: buildTalTheme(inputMode: widget.inputModeOverride ?? inputMode),
-        themeAnimationDuration: Duration.zero,
-        builder: (context, child) {
-          return ValueListenableBuilder<double>(
-            valueListenable: controller.uiScaleListenable,
-            child: child ?? const SizedBox.shrink(),
-            builder: (context, scale, child) => NativePanelDragHost(
-              windowId: TalDragPreview.currentWindowId,
-              isMainWindow: widget.detachedPanel == null,
-              onTransfer: widget.detachedPanel == null
-                  ? (transfer) => windowSync!.transferPanel(transfer)
-                  : requestNativePanelTransfer,
-              child: TalUiScaleViewport(scale: scale, child: child!),
+    return TalThemeScope(
+      controller: _themeController,
+      child: AnimatedBuilder(
+        animation: _themeController,
+        builder: (context, _) => TalInteractionRegion(
+          builder: (context, inputMode) => MaterialApp(
+            debugShowCheckedModeBanner: false,
+            title: 'Take A Look',
+            theme: _themeController.buildThemeData(
+              inputMode: widget.inputModeOverride ?? inputMode,
             ),
-          );
-        },
-        home: widget.detachedPanel == null
-            ? MainWorkbench(
-                controller: controller,
-                windowSync: windowSync!,
-                layoutFile: widget.layoutFile,
-                toolbar: widget.workbenchToolbar,
-                recordingStorage: _recordingStorage,
-                updates: updates,
-                beforeUpdateExit: () async {
-                  await backendClient?.closeForUpdate();
-                },
-                updateSession: widget.updateSession,
-              )
-            : widget.secondaryWindowRole == SecondaryWindowRole.dragPreview
-            ? TabContentDragPreviewWindow(
-                controller: controller,
-                panel: detachedPanel!,
-              )
-            : ExcludeFocus(
-                excluding: !detachedWindowAssigned,
-                child: DetachedPanelWindow(
-                  controller: controller,
-                  panel: detachedPanel!,
-                  panels: detachedPanels,
-                  assigned: detachedWindowAssigned,
+            themeAnimationDuration: Duration.zero,
+            builder: (context, child) {
+              return ValueListenableBuilder<double>(
+                valueListenable: controller.uiScaleListenable,
+                child: child ?? const SizedBox.shrink(),
+                builder: (context, scale, child) => NativePanelDragHost(
+                  windowId: TalDragPreview.currentWindowId,
+                  isMainWindow: widget.detachedPanel == null,
+                  onTransfer: widget.detachedPanel == null
+                      ? (transfer) => windowSync!.transferPanel(transfer)
+                      : requestNativePanelTransfer,
+                  child: TalUiScaleViewport(scale: scale, child: child!),
                 ),
-              ),
+              );
+            },
+            home: widget.detachedPanel == null
+                ? MainWorkbench(
+                    controller: controller,
+                    windowSync: windowSync!,
+                    layoutFile: widget.layoutFile,
+                    toolbar: widget.workbenchToolbar,
+                    recordingStorage: _recordingStorage,
+                    updates: updates,
+                    beforeUpdateExit: () async {
+                      await backendClient?.closeForUpdate();
+                    },
+                    updateSession: widget.updateSession,
+                  )
+                : widget.secondaryWindowRole == SecondaryWindowRole.dragPreview
+                ? TabContentDragPreviewWindow(
+                    controller: controller,
+                    panel: detachedPanel!,
+                  )
+                : ExcludeFocus(
+                    excluding: !detachedWindowAssigned,
+                    child: DetachedPanelWindow(
+                      controller: controller,
+                      panel: detachedPanel!,
+                      panels: detachedPanels,
+                      assigned: detachedWindowAssigned,
+                    ),
+                  ),
+          ),
+        ),
       ),
     );
   }
@@ -594,39 +644,44 @@ class _MainWorkbenchState extends State<MainWorkbench> {
       onShowUpdates: _showUpdates,
       child: WorkspaceKeyboardShortcuts(
         onKeyEvent: _handleWorkbenchShortcut,
-        child: Scaffold(
-          body: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TalWindowTitleBar(
-                controller: widget.controller,
-                workspaceKey: workspaceKey,
-                workbench: true,
-                recordingStorage: widget.recordingStorage,
-                onShowUpdates: _showUpdates,
-              ),
-              if (widget.toolbar != null) widget.toolbar!,
-              WorkbenchToolbar(controller: widget.controller),
-              Expanded(
-                child: DockingWorkspace(
-                  key: workspaceKey,
+        child: TalThemedWindowShell(
+          child: Scaffold(
+            backgroundColor: TalWindowTheme.of(context).usesTransparentCanvas
+                ? Colors.transparent
+                : null,
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TalWindowTitleBar(
                   controller: widget.controller,
-                  windowSync: widget.windowSync,
-                  layoutFile: widget.layoutFile,
-                  workbenchLayout: true,
-                  projectOpenPathPicker: widget.projectOpenPathPicker,
-                  projectSavePathPicker: widget.projectSavePathPicker,
-                  updateSession: widget.updateSession,
-                  onPanelVisibilityChanged: () {
-                    if (mounted) setState(() {});
-                  },
+                  workspaceKey: workspaceKey,
+                  workbench: true,
+                  recordingStorage: widget.recordingStorage,
+                  onShowUpdates: _showUpdates,
                 ),
-              ),
-              WorkbenchStatusBar(
-                controller: widget.controller,
-                workspaceKey: workspaceKey,
-              ),
-            ],
+                if (widget.toolbar != null) widget.toolbar!,
+                WorkbenchToolbar(controller: widget.controller),
+                Expanded(
+                  child: DockingWorkspace(
+                    key: workspaceKey,
+                    controller: widget.controller,
+                    windowSync: widget.windowSync,
+                    layoutFile: widget.layoutFile,
+                    workbenchLayout: true,
+                    projectOpenPathPicker: widget.projectOpenPathPicker,
+                    projectSavePathPicker: widget.projectSavePathPicker,
+                    updateSession: widget.updateSession,
+                    onPanelVisibilityChanged: () {
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ),
+                WorkbenchStatusBar(
+                  controller: widget.controller,
+                  workspaceKey: workspaceKey,
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -717,27 +772,29 @@ class _DetachedPanelWindowState extends State<DetachedPanelWindow> {
             }
             return KeyEventResult.ignored;
           },
-          child: Scaffold(
-            body: Column(
-              children: [
-                TalWindowTitleBar(
-                  subtitle: panels.length > 1
-                      ? '${activePanel.title} 组合'
-                      : activePanel.title,
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: buildWorkspacePanel(
-                      activePanel,
-                      widget.controller,
-                      chrome: chrome,
-                      sourcePreview: !widget.assigned,
-                      visible: widget.assigned,
+          child: TalThemedWindowShell(
+            child: Scaffold(
+              body: Column(
+                children: [
+                  TalWindowTitleBar(
+                    subtitle: panels.length > 1
+                        ? '${activePanel.title} 组合'
+                        : activePanel.title,
+                  ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: buildWorkspacePanel(
+                        activePanel,
+                        widget.controller,
+                        chrome: chrome,
+                        sourcePreview: !widget.assigned,
+                        visible: widget.assigned,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

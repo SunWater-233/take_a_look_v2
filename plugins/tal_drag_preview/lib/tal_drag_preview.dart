@@ -61,3 +61,64 @@ abstract final class TalDragPreview {
     });
   }
 }
+
+/// Native desktop window backdrop (Windows DWM Acrylic/Mica/Transparent,
+/// macOS NSVisualEffectView) and live focus/size-move notifications.
+abstract final class TalWindowEffects {
+  static const _channel = MethodChannel('take_a_look/window_effects');
+
+  static Future<bool> setBackdrop({
+    required String mode,
+    required int tintColor,
+    bool darkMode = true,
+    bool roundedCorners = true,
+    double opacity = 1.0,
+  }) async {
+    try {
+      return await _channel.invokeMethod<bool>('setWindowBackdrop', {
+            'mode': mode,
+            'tintColor': tintColor,
+            'darkMode': darkMode,
+            'roundedCorners': roundedCorners,
+            'opacity': opacity,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> setOpacity(double opacity) async {
+    try {
+      return await _channel.invokeMethod<bool>('setWindowOpacity', {
+            'opacity': opacity,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static void setWindowStateHandler(
+    void Function(bool active, bool interacting)? handler,
+  ) {
+    _channel.setMethodCallHandler(
+      handler == null
+          ? null
+          : (call) async {
+              if (call.method != 'windowStateChanged' ||
+                  call.arguments is! Map) {
+                return;
+              }
+              final map = Map<Object?, Object?>.from(call.arguments as Map);
+              final active = map['active'] != false;
+              final interacting = map['interacting'] == true;
+              handler(active, interacting);
+            },
+    );
+  }
+}

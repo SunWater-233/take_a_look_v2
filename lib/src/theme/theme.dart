@@ -11,5 +11,7 @@ export 'progress_dialog.dart';
 export 'interaction.dart';
 export 'material_theme.dart';
 export 'menus.dart';
+export 'theme_registry.dart';
+export 'theme_spec.dart';
 export 'tokens.dart';
 export 'workbench_style.dart';

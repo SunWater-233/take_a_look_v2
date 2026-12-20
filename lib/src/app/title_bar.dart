@@ -84,6 +84,9 @@ class _TalWindowTitleBarState extends State<TalWindowTitleBar> {
   @override
   Widget build(BuildContext context) {
     final detached = widget.subtitle != null;
+    final themeController = TalThemeScope.maybeOf(context);
+    final showThemeMenu =
+        themeController != null && themeController.registry.themes.length > 1;
     return Container(
       height: TalUiTheme.of(context).titleBarHeight,
       color: TalColors.background,
@@ -99,6 +102,12 @@ class _TalWindowTitleBarState extends State<TalWindowTitleBar> {
             if (widget.workbench)
               _TitleMenu(label: '采集', menuChildren: _buildVariableMenu()),
             _TitleMenu(label: '视图', menuChildren: _buildViewMenu()),
+            if (showThemeMenu)
+              _TitleMenu(
+                label: '主题',
+                animated: false,
+                menuChildren: _buildThemeMenu(themeController),
+              ),
             const SizedBox(width: 4),
             if (!widget.workbench)
               _TitleMenu(label: '实时变量', menuChildren: _buildVariableMenu()),
@@ -383,6 +392,16 @@ class _TalWindowTitleBarState extends State<TalWindowTitleBar> {
     ];
   }
 
+  List<Widget> _buildThemeMenu(TalThemeController themeController) => [
+    for (final theme in themeController.registry.themes)
+      _menuItem(
+        label: theme.displayName,
+        checked: themeController.currentThemeId == theme.id,
+        reserveLeading: true,
+        onPressed: () => unawaited(themeController.selectTheme(theme.id)),
+      ),
+  ];
+
   List<Widget> _buildFileMenu() {
     return [
       _menuItem(
@@ -547,10 +566,15 @@ class _RecentProjectName extends StatelessWidget {
 }
 
 class _TitleMenu extends StatefulWidget {
-  const _TitleMenu({required this.label, required this.menuChildren});
+  const _TitleMenu({
+    required this.label,
+    required this.menuChildren,
+    this.animated = true,
+  });
 
   final String label;
   final List<Widget> menuChildren;
+  final bool animated;
 
   @override
   State<_TitleMenu> createState() => _TitleMenuState();
@@ -578,15 +602,20 @@ class _TitleMenuState extends State<_TitleMenu> {
       // The title buttons are 34 px high and vertically centered in the
       // 46 px title bar. Move the root menu to the bottom edge of that bar.
       alignmentOffset: const Offset(0, 6),
-      animated: true,
+      animated: widget.animated,
       onAnimationStatusChanged: (status) {
         if (status == AnimationStatus.dismissed) _releaseMenuAnimation();
       },
       onOpen: () {
-        _menuAnimationLease ??= beginTalMenuAnimation();
+        if (widget.animated) {
+          _menuAnimationLease ??= beginTalMenuAnimation();
+        }
         setState(() => open = true);
       },
-      onClose: () => setState(() => open = false),
+      onClose: () {
+        if (!widget.animated) _releaseMenuAnimation();
+        setState(() => open = false);
+      },
       menuChildren: widget.menuChildren,
       builder: (context, controller, child) {
         return MouseRegion(

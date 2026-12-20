@@ -429,7 +429,7 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
     detachedTabDragSubscription = widget.windowSync.detachedTabDrags.listen(
       _handleDetachedTabDrag,
     );
-    if (widget.windowSync.isStarted) {
+    if (widget.windowSync.isStarted && !Platform.isWindows) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         unawaited(detachedWindows.prewarm());
@@ -539,8 +539,12 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
             child: ClipRect(
               child: Stack(
                 children: [
-                  const Positioned.fill(
-                    child: ColoredBox(color: TalColors.background),
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: TalWindowTheme.of(context).usesTransparentCanvas
+                          ? Colors.transparent
+                          : TalColorTokens.of(context).background,
+                    ),
                   ),
                   if (_session.gridMode)
                     const Positioned.fill(
@@ -1243,7 +1247,9 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
     if (!mounted) return;
     widget.onPanelVisibilityChanged?.call();
     await window.show();
-    if (widget.windowSync.isStarted) unawaited(detachedWindows.prewarm());
+    if (widget.windowSync.isStarted && !Platform.isWindows) {
+      unawaited(detachedWindows.prewarm());
+    }
   }
 
   void _startDrag(WorkspaceGroup group) =>
@@ -1500,7 +1506,9 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
     widget.onPanelVisibilityChanged?.call();
     await window.show();
     _scheduleLayoutSave();
-    if (widget.windowSync.isStarted) unawaited(detachedWindows.prewarm());
+    if (widget.windowSync.isStarted && !Platform.isWindows) {
+      unawaited(detachedWindows.prewarm());
+    }
   }
 
   Future<void> _floatSinglePanel(
@@ -1536,7 +1544,9 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
     widget.onPanelVisibilityChanged?.call();
     await window.show();
     _scheduleLayoutSave();
-    if (widget.windowSync.isStarted) unawaited(detachedWindows.prewarm());
+    if (widget.windowSync.isStarted && !Platform.isWindows) {
+      unawaited(detachedWindows.prewarm());
+    }
   }
 
   void _detachPanel(WorkspaceGroup group, WorkspacePanelId panel) =>

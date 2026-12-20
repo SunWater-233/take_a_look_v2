@@ -218,6 +218,78 @@ void main() {
     },
   );
 
+  testWidgets('a cold preview follows the mouse and an unclaimed drop outside '
+      'the source group detaches only the dragged tab', (tester) async {
+    const desktop = MethodChannel('mixin.one/desktop_multi_window');
+    const channels = MethodChannel('mixin.one/desktop_multi_window/channels');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final moves = <Offset>[];
+    final shown = <String>[];
+    var stateAttempts = 0;
+    var prepared = false;
+    DetachedPanelLaunch? assigned;
+    messenger.setMockMethodCallHandler(desktop, (call) async {
+      if (call.method == 'createWindow') {
+        final args = (call.arguments as Map)['arguments'] as String;
+        return args.contains('dragPreview') ? 'preview' : 'detached';
+      }
+      if (call.method == 'window_show') {
+        shown.add((call.arguments as Map)['windowId'] as String);
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(channels, (call) async {
+      if (call.method != 'invokeMethod') return null;
+      final envelope = call.arguments as Map;
+      final args = envelope['arguments'] as Map;
+      switch (envelope['method']) {
+        case 'state':
+          if (++stateAttempts == 1) {
+            throw PlatformException(code: 'CHANNEL_UNREGISTERED');
+          }
+        case prepareTabDragPreviewMethod:
+          prepared = true;
+        case showTabDragPreviewMethod:
+          expect(prepared, isTrue);
+          moves.add(Offset(args['x'] as double, args['y'] as double));
+        case configureDetachedPanelMethod:
+          assigned = detachedPanelLaunchFromJson(args);
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(desktop, null);
+      messenger.setMockMethodCallHandler(channels, null);
+    });
+    final bench = _Workbench(tester);
+    addTearDown(bench.dispose);
+    await bench.mount();
+    final source = find.byKey(const ValueKey('workspace-group-plot'));
+    final destination = find.byKey(const ValueKey('workspace-group-watch'));
+    final gesture = await bench.drag(
+      WorkspacePanelId.analysis,
+      tester.getCenter(source),
+    );
+    await tester.pump(const Duration(milliseconds: 30));
+    expect(stateAttempts, 2);
+    expect(moves, isNotEmpty);
+    final first = moves.last;
+    final target = tester.getCenter(destination);
+    await gesture.moveTo(target);
+    await tester.pump();
+    expect(moves.last - first, target - tester.getCenter(source));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(shown, ['detached']);
+    expect(assigned!.initialPosition, moves.last);
+    expect(assigned!.groupPanels, [WorkspacePanelId.analysis]);
+    expect(
+      bench.frame('plot').chrome!.tabs,
+      isNot(contains(WorkspacePanelId.analysis)),
+    );
+    expect(bench.groupOf(WorkspacePanelId.plot), 'plot');
+  });
+
   testWidgets('a detached panel can preview and dock at an empty bottom edge', (
     tester,
   ) async {

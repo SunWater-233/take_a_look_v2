@@ -429,11 +429,17 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
     detachedTabDragSubscription = widget.windowSync.detachedTabDrags.listen(
       _handleDetachedTabDrag,
     );
-    if (widget.windowSync.isStarted && !Platform.isWindows) {
+    if (widget.windowSync.isStarted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        unawaited(detachedWindows.prewarm());
-        if (!TalDragPreview.nativeWayland) unawaited(tabDragPreview.prewarm());
+        if (!Platform.isWindows) unawaited(detachedWindows.prewarm());
+        // Only warm the preview on the tested Windows engine. Flutter 3.50.3
+        // can crash in ANGLE when a second engine renders during startup.
+        const flutterVersion = String.fromEnvironment('FLUTTER_VERSION');
+        if (!TalDragPreview.nativeWayland &&
+            (!Platform.isWindows || flutterVersion == '3.47.8')) {
+          unawaited(tabDragPreview.prewarm());
+        }
       });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1330,7 +1336,10 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
           await _floatSinglePanel(source, panel, _session.workspaceSize);
           return true;
         }
-        return detachedWindows.detachNativePanel(payload);
+        return detachedWindows.splitPanel(
+          sourceWindowId: payload.windowId,
+          panel: panel,
+        );
       }
       final accepted = await detachedWindows.acceptNativeTransfer(transfer);
       if (!accepted || !mounted) return accepted;
@@ -1646,9 +1655,17 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
     if (usesWorkbenchLayout &&
         local != null &&
         (Offset.zero & workspaceSize).contains(local)) {
-      unawaited(tabDragPreview.hide());
-      if (_primaryGroup == null) _movePanelToWorkspace(data.panel);
-      return;
+      if (_primaryGroup == null) {
+        unawaited(tabDragPreview.hide());
+        _movePanelToWorkspace(data.panel);
+        return;
+      }
+      // An unclaimed drop outside the source panel tears the tab off, even
+      // when the pointer is still inside the main window.
+      if (_groupPixelRect(source, workspaceSize).contains(local)) {
+        unawaited(tabDragPreview.hide());
+        return;
+      }
     }
     unawaited(
       _detachTabAfterPreview(
@@ -1810,6 +1827,8 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
     _scheduleLayoutSave();
   }
 
+  static const _detachedDragAnchor = Offset(56, 15);
+
   void _handleDetachedTabDrag(DetachedTabDragEvent event) {
     switch (event.phase) {
       case DetachedTabDragPhase.start:
@@ -1827,7 +1846,7 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
         }
         final position = event.screenPosition;
         if (position == null) return;
-        unawaited(tabDragPreview.showAt(position - const Offset(56, 15)));
+        unawaited(tabDragPreview.showAt(position - _detachedDragAnchor));
         final local = _workspacePositionAtScreen(position);
         final sidebar = local == null ? null : _dockEdgeAt(local);
         _setDockDropCandidate(sidebar);
@@ -1869,10 +1888,18 @@ class DockingWorkspaceState extends State<DockingWorkspace> {
 
     final targetGroup = _mainGroupAtScreenPosition(screenPosition);
     final local = _workspacePositionAtScreen(screenPosition);
-    final sidebar = local == null ? null : _dockEdgeAt(local);
+    if (local == null) {
+      await detachedWindows.splitPanel(
+        sourceWindowId: event.sourceWindowId,
+        panel: event.panel,
+        initialPosition: screenPosition - _detachedDragAnchor,
+      );
+      return;
+    }
+    final sidebar = _dockEdgeAt(local);
     if (targetGroup != null ||
         sidebar != null ||
-        (usesWorkbenchLayout && local != null && _primaryGroup == null)) {
+        (usesWorkbenchLayout && _primaryGroup == null)) {
       final removed = await detachedWindows.removePanelFromWindow(
         sourceWindowId: event.sourceWindowId,
         panel: event.panel,

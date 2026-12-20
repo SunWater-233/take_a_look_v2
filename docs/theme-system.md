@@ -45,8 +45,8 @@
 
 1. **消除 Windows 多引擎启动崩溃**
    - 文件：`lib/src/workspace/workspace.dart`、`lib/src/workspace/detached_window_coordinator.dart`
-   - 原因：Flutter Windows 3.50.x 的 `libANGLE` D3D11 渲染后端在启动时并发预热多个二级 Flutter 引擎（`detachedWindows.prewarm()`、`tabDragPreview.prewarm()`）会触发线程竞争导致 `0xC0000005` 崩溃，且在 WER 收集转储期间窗口会呈现白屏无响应。
-   - 修复：在 Windows 上跳过自动后台 `prewarm()`（`!Platform.isWindows`），独立窗口与拖拽预览改为按需延迟创建。
+   - Windows 使用与 CI 一致的 Flutter 3.47.8。Flutter 3.50.3 在启动或拖动时创建子窗口都可能触发 ANGLE D3D11 的 `0xC0000005` 崩溃，单独关闭 Impeller 仍能复现。
+   - Windows 在 Flutter 3.47.8 上只在主窗口首帧后预热一个拖动预览窗口，松手拆分时才创建独立窗口。其他版本保留按需创建。若拖动开始时子窗口尚未注册通信通道，预览会在当前拖动期间重试状态同步。
 2. **杜绝启动/重绘白屏与闪白**
    - 文件：`windows/runner/win32_window.cpp`、`lib/src/app/bootstrap.dart`
    - 修复：

@@ -21,6 +21,8 @@
 
 ## 安装与运行
 
+Windows 开发与发布使用 Flutter 3.47.8，与 CI 和 `.fvmrc` 保持一致。使用 3.50.3 时，拖动标签创建子窗口可能触发 ANGLE 崩溃。
+
 ```powershell
 .\tool\setup_backend.ps1   # 准备 Python 后端
 flutter pub get

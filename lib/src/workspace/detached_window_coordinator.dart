@@ -103,25 +103,26 @@ class DetachedWindowCoordinator {
     return true;
   }
 
-  Future<bool> detachNativePanel(NativePanelPayload payload) async {
-    final source = _pool[payload.windowId];
+  Future<bool> splitPanel({
+    required String sourceWindowId,
+    required WorkspacePanelId panel,
+    Offset? initialPosition,
+  }) async {
+    final source = _pool[sourceWindowId];
     if (source == null ||
         source.panels.length < 2 ||
-        !source.panels.contains(payload.panel)) {
+        !source.panels.contains(panel)) {
       return false;
     }
     final window = await acquire(
-      activePanel: payload.panel,
-      panels: [payload.panel],
+      activePanel: panel,
+      panels: [panel],
+      initialPosition: initialPosition,
       initialSize:
-          await _windowSize(source.controller) ??
-          payload.panel.preferredWindowSize,
+          await _windowSize(source.controller) ?? panel.preferredWindowSize,
     );
     try {
-      await removePanelFromWindow(
-        sourceWindowId: payload.windowId,
-        panel: payload.panel,
-      );
+      await removePanelFromWindow(sourceWindowId: sourceWindowId, panel: panel);
     } on Object {
       final created = _pool[window.windowId];
       await window.hide();

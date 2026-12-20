@@ -41,14 +41,31 @@ class TabDragPreviewCoordinator {
       if (!_isActive(session)) return;
       final window = await _ensureWindow();
       if (window == null || !_isActive(session)) return;
-      await prepareState?.call(window, panel);
-      if (!_isActive(session)) return;
       final arguments = DetachedPanelLaunch(
         panel: panel,
         initialSize: size,
         role: SecondaryWindowRole.dragPreview,
       ).toJson()..[tabDragPreviewSessionKey] = session;
-      await _invokeWithRetry(window, prepareTabDragPreviewMethod, arguments);
+      // A cold window can exist before its Dart channel is registered. The
+      // initial state snapshot uses that same channel and can fail first.
+      for (var attempt = 0; _isActive(session); attempt++) {
+        try {
+          await prepareState?.call(window, panel);
+          if (!_isActive(session)) return;
+          await window.invokeMethod<void>(
+            prepareTabDragPreviewMethod,
+            arguments,
+          );
+          return;
+        } on WindowChannelException catch (error) {
+          if (attempt + 1 >= _configureAttempts ||
+              (error.code != 'CHANNEL_UNREGISTERED' &&
+                  error.code != 'CHANNEL_NOT_FOUND')) {
+            rethrow;
+          }
+          await Future<void>.delayed(_configureRetryDelay);
+        }
+      }
     });
   }
 
@@ -153,28 +170,6 @@ class TabDragPreviewCoordinator {
     );
     _window = window;
     return window;
-  }
-
-  Future<void> _invokeWithRetry(
-    WindowController window,
-    String method,
-    Object arguments,
-  ) async {
-    Object? lastError;
-    StackTrace? lastStackTrace;
-    for (var attempt = 0; attempt < _configureAttempts; attempt++) {
-      try {
-        await window.invokeMethod<void>(method, arguments);
-        return;
-      } on Object catch (error, stackTrace) {
-        lastError = error;
-        lastStackTrace = stackTrace;
-        if (attempt + 1 < _configureAttempts) {
-          await Future<void>.delayed(_configureRetryDelay);
-        }
-      }
-    }
-    Error.throwWithStackTrace(lastError!, lastStackTrace!);
   }
 
   Future<void> _queue(Future<void> Function() action) {

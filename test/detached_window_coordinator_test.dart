@@ -207,6 +207,27 @@ void main() {
       configurations[targetChannel]!.last.initialSize,
       const Size(900, 650),
     );
+
+    // A tab dragged back out of the merged group reuses the idle window.
+    const drop = Offset(1500, 320);
+    expect(
+      await coordinator.splitPanel(
+        sourceWindowId: target.windowId,
+        panel: WorkspacePanelId.sampling,
+        initialPosition: drop,
+      ),
+      isTrue,
+    );
+    final sourceChannel = 'mixin.one/window_controller/${source.windowId}';
+    expect(configurations[sourceChannel]!.last.initialPosition, drop);
+    expect(configurations[sourceChannel]!.last.groupPanels, [
+      WorkspacePanelId.sampling,
+    ]);
+    expect(configurations[targetChannel]!.last.groupPanels, [
+      WorkspacePanelId.plot,
+    ]);
+    expect(coordinator.windows[WorkspacePanelId.sampling], source);
+    expect(coordinator.windows[WorkspacePanelId.plot], target);
   });
 
   test('drag preview owns a dedicated reusable window', () async {

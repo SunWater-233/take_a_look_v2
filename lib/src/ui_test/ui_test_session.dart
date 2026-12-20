@@ -218,6 +218,8 @@ void motor_control_tick(void)
         }
       case BackendMethod.addFreeRtosWatch:
         controller.addLog('UI 测试：已请求加入只读 FreeRTOS 字段。');
+      case BackendMethod.connect:
+      case BackendMethod.disconnect:
       case BackendMethod.toggleConnection:
         if (controller.connectionStatus == ConnectionStatus.connecting) return;
         if (controller.connectionStatus == ConnectionStatus.connected) {

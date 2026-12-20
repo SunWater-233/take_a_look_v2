@@ -237,7 +237,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final appController = TakeALookController();
+      final appController = TakeALookController(backendCommand: (_, _) async {});
       addTearDown(appController.dispose);
       final themeController = TalThemeController(
         bridge: _FakeWindowEffectsBridge(),
@@ -272,7 +272,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      final appController = TakeALookController();
+      final appController = TakeALookController(backendCommand: (_, _) async {});
       addTearDown(appController.dispose);
       final bridge = _FakeWindowEffectsBridge();
       const shellKey = ValueKey<String>('custom-theme-shell');

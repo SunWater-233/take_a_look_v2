@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:take_a_look_v2/src/backend/backend_client.dart';
+import 'package:take_a_look_v2/src/controller/controller.dart';
+import 'package:take_a_look_v2/src/models/models.dart';
 import 'package:take_a_look_v2/src/protocol/commands.dart';
 
 void main() {
@@ -13,6 +15,80 @@ void main() {
         : 'backend/.venv/bin/python',
   ).absolute;
   final skip = !python.existsSync() ? 'Run tool/setup_backend first.' : false;
+
+  test(
+    'a missing connection result or rollback leaves the probe retryable',
+    () async {
+      final client = BackendClient(
+        commandTimeout: const Duration(seconds: 1),
+        processStarter: () => Process.start(python.path, [
+          '-u',
+          '-c',
+          '''
+import json, sys
+def send(**fields):
+    print(json.dumps({'v': 3, **fields}), flush=True)
+
+attempt = 0
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request['method']
+    if method == 'handshake':
+        send(id=request['id'], result={'state': {
+            'connectionStatus': 'disconnected', 'connectionKind': 'local'}})
+    elif method == 'connect':
+        attempt += 1
+        send(event='state', params={'connectionStatus': 'connecting'})
+        if attempt == 1:
+            continue  # Neither a response nor a terminal state.
+        if attempt == 2:
+            send(id=request['id'], error={'code': 'connect_failed', 'message': 'SWD failed'})
+            continue
+        send(event='state', params={'connectionStatus': 'connected'})
+        send(id=request['id'], result={})
+    elif method == 'disconnect':
+        send(event='state', params={'connectionStatus': 'disconnected'})
+        send(id=request['id'], result={})
+    else:
+        send(id=request['id'], error={'code': 'other_error', 'message': 'unrelated'})
+''',
+        ]),
+      );
+      final controller = TakeALookController(backendCommand: client.command);
+      addTearDown(controller.dispose);
+      addTearDown(() => client.close(force: true));
+      client.eventHandler = controller.applyBackendEvent;
+      await client.start();
+      final connecting = Completer<void>();
+      controller.connectionChanges.addListener(() {
+        if (!connecting.isCompleted &&
+            controller.connectionStatus == ConnectionStatus.connecting) {
+          connecting.complete();
+        }
+      });
+      Future<void> toggle() =>
+          client.command(ControllerCommand.toggleConnection, null);
+      final first = toggle();
+      await connecting.future.timeout(const Duration(seconds: 2));
+      await toggle();
+      await client.command(ControllerCommand.setSampleRate, 100);
+      expect(controller.connectionStatus, ConnectionStatus.connecting);
+      await first;
+      expect(controller.lastBackendError?['code'], 'timeout');
+      expect(controller.lastBackendError?['message'], contains('无线 DAPLink'));
+      expect(controller.connectionStatus, ConnectionStatus.disconnected);
+      expect(controller.connectionLabel, '连接探针');
+      await toggle();
+      expect(controller.lastBackendError?['code'], 'connect_failed');
+      expect(controller.connectionStatus, ConnectionStatus.disconnected);
+      await toggle();
+      expect(controller.connectionStatus, ConnectionStatus.connected);
+      expect(controller.lastBackendError, isNull);
+      await toggle();
+      expect(controller.connectionStatus, ConnectionStatus.disconnected);
+    },
+    skip: skip,
+  );
 
   test('startup requests wait for one process and its handshake', () async {
     final launch = Completer<void>();

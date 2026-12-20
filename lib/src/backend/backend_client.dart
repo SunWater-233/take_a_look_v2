@@ -331,6 +331,26 @@ class BackendClient {
         }
       });
       return await response;
+    } catch (error) {
+      // A timeout or a missing rollback event must not leave all windows
+      // waiting for a state transition that may never arrive.
+      if ((method == BackendMethod.connect ||
+              method == BackendMethod.toggleConnection) &&
+          _state['connectionStatus'] == 'connecting') {
+        const patch = {'connectionStatus': 'disconnected'};
+        _state = {..._state, ...patch};
+        eventHandler?.call(BackendEventType.state, patch);
+        if (error is BackendException && error.code == 'timeout') {
+          throw BackendException(
+            error.code,
+            _state['connectionKind'] == 'local'
+                ? '连接探针超时。请检查目标板供电和 SWD 接线。使用无线 DAPLink 时，请确认主机已连上从机后重试。'
+                : '连接目标超时，请检查连接后重试。',
+            error.message,
+          );
+        }
+      }
+      rethrow;
     } finally {
       _pending.remove(requestId);
     }

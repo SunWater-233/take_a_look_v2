@@ -118,6 +118,55 @@ def test_failed_pyocd_open_preserves_error_when_session_close_also_fails():
     session.probe.close.assert_called_once()
 
 
+@pytest.mark.parametrize("silent_command", [0x00, 0x02], ids=["dap_info", "dap_connect"])
+def test_unresponsive_cmsis_dap_releases_usb_and_allows_retry(silent_command):
+    from pyocd.probe.cmsis_dap_probe import CMSISDAPProbe
+    from pyocd.probe.pydapaccess.dap_access_api import DAPAccessIntf
+    from pyocd.probe.pydapaccess.dap_access_cmsis_dap import DAPAccessCMSISDAP
+    from pyocd.probe.pydapaccess.interface.interface import Interface
+
+    class WirelessInterface(Interface):
+        closed = True
+
+        def open(self):
+            assert self.closed
+            self.closed = False
+
+        def close(self):
+            assert not self.closed
+            self.closed = True
+
+        def write(self, data):
+            self.command = data
+
+        def read(self):
+            command = self.command[0]
+            if command != silent_command:
+                if command == 0x00:  # Host can report packet count, size and SWD support.
+                    payload = {0xfe: [1], 0xff: [64, 0], 0xf0: [1]}.get(self.command[1], [])
+                    return bytes([command, len(payload), *payload])
+                return bytes([command, 0])
+            timeouts.append((self.DEFAULT_USB_TIMEOUT_S, self.DEFAULT_USB_TIMEOUT_MS))
+            raise DAPAccessIntf.DeviceError("Timeout reading from probe")
+
+    timeouts = []
+    usb = WirelessInterface()
+    probe = CMSISDAPProbe(DAPAccessCMSISDAP(None, interface=usb))
+    backend = PyOcdMemoryBackend()
+    with patch("pyocd.core.helpers.ConnectHelper.get_all_connected_probes", return_value=[probe]):
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="无线 DAPLink.*Timeout reading from probe"):
+                backend.connect(PyOcdConnectionConfig("cortex_m", 1_000_000))
+            assert usb.closed
+            assert not backend._owns_target_registry
+            assert backend.session is None
+            assert usb.DEFAULT_USB_TIMEOUT_S == Interface.DEFAULT_USB_TIMEOUT_S
+            assert usb.DEFAULT_USB_TIMEOUT_MS == Interface.DEFAULT_USB_TIMEOUT_MS
+    assert len(timeouts) == 2
+    assert all(0 < seconds < Interface.DEFAULT_USB_TIMEOUT_S and ms == 1000 * seconds
+               for seconds, ms in timeouts)
+
+
 def test_service_shutdown_releases_probe_when_rtt_cleanup_fails(connection):
     service, memory, normal, plus, _ = connection
     service.handle(RpcMethod.CONNECT, {})

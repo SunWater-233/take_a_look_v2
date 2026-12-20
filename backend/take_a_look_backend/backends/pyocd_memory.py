@@ -12,8 +12,8 @@ from typing import Any
 from take_a_look_backend.models import SampleFrame, SymbolInfo
 from take_a_look_backend.protocol import ProtocolError
 from take_a_look_backend.backends.pyocd_compat import (
-    close_pyocd_session, fix_jlink_open_order, guard_dap_error_recovery, normalise_pack_svd,
-    recover_swd_link,
+    close_pyocd_session, fix_jlink_open_order, guard_cmsis_dap_open, guard_dap_error_recovery,
+    normalise_pack_svd, recover_swd_link,
 )
 from take_a_look_backend.backends.probe_presence import ProbePresence, ProbePresenceMonitor
 from take_a_look_backend.backends.local_firmware import firmware_segments as _firmware_segments
@@ -102,15 +102,16 @@ class PyOcdMemoryBackend(TypedMemoryBackend):
         session = None
         try:
             self._prepare_target(config)
-            session = Session(probe, auto_open=False, options=options)
-            self.session = session
-            fix_jlink_open_order(probe, session)
-            # Guard before open: discovery can encounter the same failed
-            # recovery as running-target memory sampling.
-            guard_dap_error_recovery(session.target)
-            if config.pack_path is not None:
-                normalise_pack_svd(session.target)
-            session.open()
+            with guard_cmsis_dap_open(probe):
+                session = Session(probe, auto_open=False, options=options)
+                self.session = session
+                fix_jlink_open_order(probe, session)
+                # Guard before open: discovery can encounter the same failed
+                # recovery as running-target memory sampling.
+                guard_dap_error_recovery(session.target)
+                if config.pack_path is not None:
+                    normalise_pack_svd(session.target)
+                session.open()
             if native_jlink:
                 # pylink.connect() selects automatic speed during core connect.
                 # Restore the explicit clock before sampling or flashing.

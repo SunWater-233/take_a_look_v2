@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import wraps
 from typing import Any
@@ -39,6 +41,55 @@ def usb_device_location(device: Any) -> UsbDeviceLocation | None:
 def jlink_probe_connected(probe: Any) -> bool | None:
     connected = getattr(getattr(probe, "_link", None), "connected", None)
     return bool(connected()) if callable(connected) else None
+
+
+@contextmanager
+def guard_cmsis_dap_open(probe: Any) -> Iterator[None]:
+    """Bound USB waits during discovery without changing normal transfer timeouts."""
+    from pyocd.core.exceptions import Error, ProbeError
+    from pyocd.probe.cmsis_dap_probe import CMSISDAPProbe
+    from pyocd.probe.pydapaccess.interface.interface import Interface
+
+    link = getattr(probe, "_link", None)
+    interface = getattr(link, "_interface", None)
+    if not isinstance(probe, CMSISDAPProbe) or not isinstance(interface, Interface):
+        yield
+        return
+
+    original_open = link.open
+    seconds, millis = interface.DEFAULT_USB_TIMEOUT_S, interface.DEFAULT_USB_TIMEOUT_MS
+    hint = "使用无线 DAPLink 时，请确认主机已连上从机后重试。"
+
+    @wraps(original_open)
+    def open_link() -> None:
+        try:
+            original_open()
+        except Exception as error:
+            # pyOCD 0.47 opens USB before reading DAP_Info. Until those reads
+            # succeed link.close() is a no-op, and the temporary board lookup
+            # suppresses DAP errors and retries on the still-claimed interface.
+            if not link.is_open and getattr(interface, "closed", None) is False:
+                try:
+                    interface.close()
+                except Exception as cleanup_error:
+                    error.add_note(f"USB 接口清理异常：{cleanup_error}")
+            raise RuntimeError(f"CMSIS-DAP 初始化失败。{hint}（{error}）") from error
+
+    link.open = open_link
+    interface.DEFAULT_USB_TIMEOUT_S = min(seconds, 3)
+    interface.DEFAULT_USB_TIMEOUT_MS = min(millis, 1000 * interface.DEFAULT_USB_TIMEOUT_S)
+    try:
+        yield
+    except Error as error:
+        # DebugPort replaces DAP_Connect errors with "Target not detected".
+        cause = error.__cause__
+        if isinstance(cause, ProbeError):
+            raise RuntimeError(f"无法连接目标。{hint}（{cause}）") from error
+        raise
+    finally:
+        link.open = original_open
+        interface.DEFAULT_USB_TIMEOUT_S = seconds
+        interface.DEFAULT_USB_TIMEOUT_MS = millis
 
 
 def fix_jlink_open_order(probe: Any, session: Any) -> None:

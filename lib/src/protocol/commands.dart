@@ -192,7 +192,14 @@ class BackendCommandMapper {
       case ControllerCommand.clearSourceOutput:
         return null;
       case ControllerCommand.toggleConnection:
-        return const BackendCall(BackendMethod.toggleConnection);
+        // A timed-out connection may still finish before a retry reaches the
+        // backend. Send the intended action so a retry cannot disconnect it.
+        return switch (backendState['connectionStatus']) {
+          'connecting' => null,
+          'connected' => const BackendCall(BackendMethod.disconnect),
+          'disconnected' => const BackendCall(BackendMethod.connect),
+          _ => const BackendCall(BackendMethod.toggleConnection),
+        };
       case ControllerCommand.loadFirmware:
         return BackendCall(
           BackendMethod.loadFirmware,
